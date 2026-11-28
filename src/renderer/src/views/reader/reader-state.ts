@@ -27,12 +27,29 @@ export const autoPlayInterval = computed(() => {
   return (Number.isFinite(seconds) && seconds > 0 ? seconds : 3) * 1000
 })
 
-// ===== 沉浸式阅读（盖住式，设置项 immersiveReading）=====
+// ===== 沉浸式阅读（盖住式，设置项 immersiveMode：off/on/tile）=====
+// off=关闭；on=始终开启；tile=宫格平铺（多窗分屏）时自动开启。
 // 布局不动：阅读器 overlay Teleport 到 body 后 fixed 钉在视口，直接盖住
 // 侧栏与顶部栏；飞行动画的层/舞台也以视口为目标矩形——黑色画面扩开时把
 // 原界面逐渐吞掉、收拢时逐步露出。书架/视频 overlay、missav、路由模式
 // 三个入口与 use-media-card 的几何取点共用这一开关
-export const immersiveCover = computed(() => settingStore.setting.immersiveReading ?? false)
+// 宫格态由主进程按屏维护（window-tiler），启动查一次初值、之后随
+// 平铺/还原/跨屏重排推送更新（阅读中切换也会实时生效）
+export const windowInGrid = ref(false)
+if (typeof window !== 'undefined' && window.windowManager?.onGridStateChanged) {
+  void window.windowManager.getGridState().then((tiled) => {
+    windowInGrid.value = tiled
+  })
+  window.windowManager.onGridStateChanged((tiled) => {
+    windowInGrid.value = tiled
+  })
+}
+export const immersiveCover = computed(() => {
+  const mode = settingStore.setting.immersiveMode
+  if (mode === 'on') return true
+  if (mode === 'tile') return windowInGrid.value
+  return false
+})
 
 // 切换并持久化到设置（阅读器内的开关按钮与设置页共用同一份数据）
 export function setShowReaderProgress(value: boolean) {

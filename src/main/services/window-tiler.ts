@@ -297,18 +297,39 @@ export function toggleWindowGrid(): GridTileResult {
       needsTile = true
     }
   }
-  if (anyTiled && !needsTile) return restoreAllDisplays()
-  return ensureAllDisplaysTiled()
+  const result = anyTiled && !needsTile ? restoreAllDisplays() : ensureAllDisplaysTiled()
+  notifyGridState()
+  return result
 }
 
 export function setAutoTileWindows(enabled: boolean): void {
   autoTile = enabled
 }
 
+/** 本窗口所在屏当前是否处于宫格态（渲染层「宫格时自动沉浸式」的判定依据） */
+export function isWindowInGrid(win: BrowserWindow): boolean {
+  if (win.isDestroyed()) return false
+  const display = screen.getDisplayMatching(win.getBounds())
+  return displayStates.get(display.id)?.tiled ?? false
+}
+
+/** 平铺/还原/跨屏重排后向所有窗口推送其所在屏的宫格态 */
+function notifyGridState(): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (win.isDestroyed()) continue
+    try {
+      win.webContents.send('window-grid:state-changed', isWindowInGrid(win))
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
 /** 自动宫格：窗口增删/跨屏后，保持所有有窗口的屏处于宫格态（已就位的屏原地不动） */
 export function ensureGridIfAuto(): void {
   if (!autoTile || suspended) return
   ensureAllDisplaysTiled()
+  notifyGridState()
 }
 
 /** 重排所有处于宫格态且布局已变化的屏（自动宫格关闭时的跨屏收缩/吸收路径） */
@@ -331,6 +352,7 @@ function retileTiledDisplays(): void {
     }
     if (isDeviated(state, wins)) tileDisplay(display)
   }
+  notifyGridState()
 }
 
 // ===== 跨屏移动自动重排 =====
@@ -346,21 +368,23 @@ function onWindowMoved(win: BrowserWindow): void {
   if (existing) clearTimeout(existing)
   movedDebounces.set(
     win,
-    setTimeout(() => {
-      movedDebounces.delete(win)
-      if (win.isDestroyed()) return
-      const display = screen.getDisplayMatching(win.getBounds())
-      const prev = lastDisplayIds.get(win)
-      lastDisplayIds.set(win, display.id)
-      if (prev == null || prev === display.id) return
-      if (autoTile) {
-        // 自动宫格开启：保持所有屏宫格态（到达屏入格、离开屏收缩一并完成）
-        ensureAllDisplaysTiled()
-      } else {
-        // 未开启：只重排宫格态的屏——离开的屏收缩补位，到达的宫格屏吸收新窗
-        retileTiledDisplays()
-      }
-    }, 200)
+  setTimeout(() => {
+    movedDebounces.delete(win)
+    if (win.isDestroyed()) return
+    const display = screen.getDisplayMatching(win.getBounds())
+    const prev = lastDisplayIds.get(win)
+    lastDisplayIds.set(win, display.id)
+    if (prev == null || prev === display.id) return
+    if (autoTile) {
+      // 自动宫格开启：保持所有屏宫格态（到达屏入格、离开屏收缩一并完成）
+      ensureAllDisplaysTiled()
+    } else {
+      // 未开启：只重排宫格态的屏——离开的屏收缩补位，到达的宫格屏吸收新窗
+      retileTiledDisplays()
+    }
+    // 跨屏移动后即使无屏翻转，移动窗自身的宫格归属也可能变化（如移入未宫格屏）
+    notifyGridState()
+  }, 200)
   )
 }
 

@@ -57,7 +57,14 @@ const windowManager = {
     windowCount: number
     rows?: number
     cols?: number
-  }> => ipcRenderer.invoke('window-grid:toggle')
+  }> => ipcRenderer.invoke('window-grid:toggle'),
+  // 本窗口所在屏当前是否处于宫格态（启动查初值，变化经 onGridStateChanged 推送）
+  getGridState: (): Promise<boolean> => ipcRenderer.invoke('window-grid:state'),
+  onGridStateChanged: (callback: (tiled: boolean) => void): (() => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, tiled: boolean): void => callback(tiled)
+    ipcRenderer.on('window-grid:state-changed', listener)
+    return () => ipcRenderer.removeListener('window-grid:state-changed', listener)
+  }
 }
 
 // 关闭行为配置 IPC 桥接

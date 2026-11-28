@@ -30,7 +30,7 @@ export const defaultSetting = {
   showReaderProgress: true, // 阅读器底部进度条显示
   controlsDisplayMode: 'click', // 阅读器控制栏显示方式：'hover' 鼠标移动显示，'click' 点击作品区域切换显示
   autoPlayInterval: 3, // 阅读器自动播放间隔（秒）
-  immersiveReading: false, // 沉浸式阅读：进入阅读界面时铺满整个应用（盖住侧边栏与顶部栏）
+  immersiveMode: 'off', // 沉浸式阅读：'off' 关闭 / 'on' 始终开启 / 'tile' 宫格平铺时自动开启（进入阅读界面时铺满整个应用）
   closeToTray: true, // 关闭时最小化到托盘（原 close-config.json，已合并入库）
   dontRemind: false, // 关闭时不再提醒（原 close-config.json，已合并入库）
   autoTileWindows: false // 多开窗口自动宫格平铺（新开/关闭窗口后自动重新平分屏幕）
@@ -59,6 +59,13 @@ export const useSettingStore = defineStore('setting', {
       // 如果设置存在
       if (setting) {
         let settingData = JSON.parse(setting)
+
+        // 迁移：沉浸式阅读由布尔 immersiveReading 改为三态 immersiveMode
+        // （须在默认补全之前，否则 immersiveMode 已被填成默认 'off'，旧 true 丢失）
+        if (settingData.immersiveMode == undefined && settingData.immersiveReading != undefined) {
+          settingData.immersiveMode = settingData.immersiveReading ? 'on' : 'off'
+          delete settingData.immersiveReading
+        }
 
         // 检查是否有不存在的字段，如果有则使用默认设置补全
         for (let key in defaultSetting) {

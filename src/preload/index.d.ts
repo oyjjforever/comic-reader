@@ -268,6 +268,10 @@ declare global {
         rows?: number
         cols?: number
       }>
+      /** 本窗口所在屏当前是否处于宫格态 */
+      getGridState: () => Promise<boolean>
+      /** 订阅宫格态变化（返回注销函数） */
+      onGridStateChanged: (callback: (tiled: boolean) => void) => () => void
     }
     subtitle: {
       checkCache: (videoPath: string) => Promise<SubtitleCacheInfo>

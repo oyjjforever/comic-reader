@@ -54,7 +54,8 @@ import {
   setAutoTileWindows,
   ensureGridIfAuto,
   suspendWindowTiler,
-  initWindowTiler
+  initWindowTiler,
+  isWindowInGrid
 } from './services/window-tiler'
 
 // ========== 番茄短剧：缓存目录与 fqvideo:// 播放协议 ==========
@@ -620,6 +621,12 @@ app.whenReady().then(async () => {
   // ========== 多开窗口宫格平铺 ==========
   // 触发键语义：宫格中且布局未被拖动/增删 → 还原原位，否则平铺/重排
   ipcMain.handle('window-grid:toggle', () => toggleWindowGrid())
+  // 本窗口所在屏当前是否处于宫格态（渲染层启动时查初值；变化经
+  // 'window-grid:state-changed' 推送，供沉浸式「宫格时自动」判断）
+  ipcMain.handle('window-grid:state', (e) => {
+    const win = BrowserWindow.fromWebContents(e.sender)
+    return win ? isWindowInGrid(win) : false
+  })
   // 自动宫格设置镜像（渲染层数据库 setting 的 autoTileWindows，新开/关闭窗口后自动重排）
   ipcMain.on('window-grid:setting-sync', (_e, setting: { autoTile?: boolean }) => {
     setAutoTileWindows(!!setting?.autoTile)

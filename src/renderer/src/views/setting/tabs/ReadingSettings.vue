@@ -1,9 +1,11 @@
 <template>
   <n-form :model="modelValue">
-    <n-form-item path="immersiveReading" label="沉浸式阅读（进入阅读时铺满整个应用）">
-      <n-switch
-        :value="modelValue.immersiveReading"
-        @update:value="(value) => updateSetting('immersiveReading', value)"
+    <n-form-item path="immersiveMode" label="沉浸式阅读（进入阅读时铺满整个应用）">
+      <n-select
+        :value="modelValue.immersiveMode ?? 'off'"
+        :options="immersiveModeOptions"
+        @update:value="(value) => updateSetting('immersiveMode', value as setting['immersiveMode'])"
+        style="width: 240px"
       />
     </n-form-item>
 
@@ -57,6 +59,13 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits(['update:modelValue'])
+
+// 沉浸式阅读三态：关闭 / 始终开启 / 宫格平铺（多窗分屏）时自动开启
+const immersiveModeOptions: { label: string; value: setting['immersiveMode'] }[] = [
+  { label: '关闭沉浸式', value: 'off' },
+  { label: '开启沉浸式', value: 'on' },
+  { label: '宫格模式下自动沉浸式', value: 'tile' }
+]
 
 const updateSetting = <K extends keyof setting>(key: K, value: setting[K]) => {
   const newSetting = { ...props.modelValue }
