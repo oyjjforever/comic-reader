@@ -1808,21 +1808,18 @@ const onMoveTaskFinished = (
   })
   pathsToReload.forEach((p) => reloadTreeNodeChildren(p))
 
-  // 刷新网格
-  if (currentViewMode.value === 'folders') {
-    // 若当前正在浏览的目录被移动，切换到其父目录（或第一个资源根路径）
-    const movedPaths = new Set(succeeded.map((item) => item.fullPath))
-    if (movedPaths.has(tree.currentKey)) {
-      const fallback =
-        getParentPath(tree.currentKey) ||
-        (props.resourcePaths && props.resourcePaths.length > 0 ? props.resourcePaths[0] : '')
-      if (fallback) {
-        tree.currentKey = fallback
-      }
+  // 网格：本地移除已移动条目（不整表重拉，保持滚动位置与当前浏览状态）；
+  // 仅当前正在浏览的目录本身被移动时才切换到父目录（或第一个资源根）并加载
+  const movedPaths = new Set(succeeded.map((item) => item.fullPath))
+  if (currentViewMode.value === 'folders' && movedPaths.has(tree.currentKey)) {
+    const fallback =
+      getParentPath(tree.currentKey) ||
+      (props.resourcePaths && props.resourcePaths.length > 0 ? props.resourcePaths[0] : '')
+    if (fallback) {
+      tree.currentKey = fallback
     }
     fetchGridData(tree.currentKey)
   } else {
-    const movedPaths = new Set(succeeded.map((item) => item.fullPath))
     grid.rows = grid.rows.filter((f) => !movedPaths.has(f.fullPath))
     grid.filterRows = grid.filterRows.filter((f) => !movedPaths.has(f.fullPath))
   }
