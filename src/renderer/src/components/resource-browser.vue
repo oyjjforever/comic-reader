@@ -69,13 +69,13 @@
       </div>
       <div class="navbar-right">
         <n-button size="small" type="success" @click="refresh">刷新</n-button>
-        <!-- 随机：主按钮=全范围随机；下拉=收藏内/本页内随机 -->
+        <!-- 随机：主按钮=全范围随机；下拉=未读/收藏内/本页内随机 -->
         <n-button-group size="small">
           <n-button
             size="small"
             :loading="randomLoading"
             :disabled="currentViewMode === 'highlights'"
-            title="全范围随机（收藏/本页内随机见下拉箭头）"
+            title="全范围随机（未读/收藏/本页内随机见下拉箭头）"
             @click="emit('randomOpen', 'all')"
           >
             <template #icon><n-icon :component="DiceOutline" /></template>
@@ -396,7 +396,10 @@ const dialog = useDialog()
 const emit = defineEmits<{ randomOpen: [scope: RandomScope] }>()
 
 // 随机范围下拉：收藏内随机（收藏表）；本页内随机（当前网格，空列表时禁用）
+// 随机范围下拉：未读随机（排除浏览历史里打开过的）；收藏内随机（收藏表）；
+// 本页内随机（当前网格，空列表时禁用）
 const randomScopeOptions = computed(() => [
+  { label: '未读随机', key: 'unread' },
   { label: '收藏内随机', key: 'favorites' },
   { label: '本页内随机', key: 'page', disabled: grid.filterRows.length === 0 }
 ])

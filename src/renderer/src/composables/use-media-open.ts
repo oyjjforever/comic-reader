@@ -2,8 +2,8 @@ import { ref, computed } from 'vue'
 import { useMessage } from 'naive-ui'
 import type { MediaItem } from '@/typings/media'
 
-/** 随机范围：all=全库游走 favorites=收藏内 page=当前网格 */
-export type RandomScope = 'all' | 'favorites' | 'page'
+/** 随机范围：all=全库游走 favorites=收藏内 page=当前网格 unread=全库但排除已读（浏览历史） */
+export type RandomScope = 'all' | 'favorites' | 'page' | 'unread'
 
 interface MediaOpenOptions {
   /** 当前网格过滤后的列表（用于上/下一篇定位） */
@@ -12,6 +12,10 @@ interface MediaOpenOptions {
   getRandomItem?: () => Promise<MediaItem | null>
   /** 收藏内随机；不提供时收藏范围为空 */
   getRandomFavoriteItem?: () => Promise<MediaItem | null>
+  /** 未读随机（全库游走但排除浏览历史里已打开过的）；不提供时未读范围为空 */
+  getRandomUnreadItem?: () => Promise<MediaItem | null>
+  /** 随机抽中作品时回调（library 用来记浏览历史，未读随机依赖它防重复） */
+  onRandomOpen?: (item: MediaItem) => void
 }
 
 /**
@@ -48,9 +52,22 @@ export function useMediaOpen(options: MediaOpenOptions) {
     if (randomScope.value === 'favorites') {
       return options.getRandomFavoriteItem ? await options.getRandomFavoriteItem() : null
     }
+    if (randomScope.value === 'unread') {
+      return options.getRandomUnreadItem ? await options.getRandomUnreadItem() : null
+    }
     if (options.getRandomItem) return await options.getRandomItem()
     return pickFrom(options.getList())
   }
+
+  /** 随机空结果的提示文案：未读范围单独说明（通常是都读过了） */
+  const emptyRandomHint = (again: boolean) =>
+    randomScope.value === 'unread'
+      ? again
+        ? '没有其他未读的作品了'
+        : '没有未读的作品了'
+      : again
+        ? '没有其他可随机打开的内容'
+        : '当前范围没有可随机打开的内容'
 
   async function openRandomMedia(scope: RandomScope = 'all') {
     if (randomLoading.value) return
@@ -59,13 +76,14 @@ export function useMediaOpen(options: MediaOpenOptions) {
     try {
       const item = await drawRandomItem()
       if (!item) {
-        message.warning('当前范围没有可随机打开的内容')
+        message.warning(emptyRandomHint(false))
         return
       }
       isRandomMode.value = true
       currentItem.value = item
       currentIndex.value = -1
       isOpen.value = true
+      options.onRandomOpen?.(item)
     } finally {
       randomLoading.value = false
     }
@@ -81,11 +99,12 @@ export function useMediaOpen(options: MediaOpenOptions) {
         item = await drawRandomItem()
       }
       if (!item) {
-        message.warning('没有其他可随机打开的内容')
+        message.warning(emptyRandomHint(true))
         return
       }
       currentItem.value = item
       currentIndex.value = -1
+      options.onRandomOpen?.(item)
     } finally {
       randomLoading.value = false
     }

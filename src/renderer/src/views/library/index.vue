@@ -118,9 +118,9 @@ const resourceBrowserRef = ref()
 // 两级随机：从资源根开始随机游走——每层随机选一个子目录，直到无子目录（叶子），
 // 每次随机只花树深几次目录请求，无需预建全量树。
 // 落点按模块区分：书架=叶子文件夹（作品）；视频=叶子目录内随机一个视频文件（随机到文件级）。
-// 落点无内容（空目录/无视频）时整条重来，最多 3 次。
+// 落点无内容（空目录/无视频）时整条重来，最多 3 次；带排除集（未读随机）时放宽到 15 次。
 // 收藏/历史/下载视图优先从当前网格随机，列表为空回退全库游走
-const randomWalkItem = async (): Promise<MediaItem | null> => {
+const randomWalkItem = async (exclude?: Set<string>): Promise<MediaItem | null> => {
   const roots = [...resourcePaths.value].filter(Boolean)
   if (roots.length === 0) return null
 
@@ -141,15 +141,20 @@ const randomWalkItem = async (): Promise<MediaItem | null> => {
   }
 
   let result: MediaItem | null = null
-  for (let attempt = 0; attempt < 3 && !result; attempt++) {
+  const maxAttempts = exclude ? 15 : 3
+  for (let attempt = 0; attempt < maxAttempts && !result; attempt++) {
     const path = await walkOnce()
     const name = path.split(/[\\/]/).pop() || path
     try {
       if (mode.value === 'video') {
-        // 视频模块：叶子目录内随机一个视频文件，播放器按单文件打开
+        // 视频模块：叶子目录内随机一个视频文件，播放器按单文件打开；
+        // 排除集命中时在同目录剩余文件里随机（整条重走会浪费已走到位的好落点）
         const files = await window.media.getFiles(path, undefined, undefined, 'video')
-        if (files.length > 0) {
-          const file = files[Math.floor(Math.random() * files.length)]
+        const pool = exclude
+          ? files.filter((f: any) => !exclude.has(f.fullPath))
+          : files
+        if (pool.length > 0) {
+          const file = pool[Math.floor(Math.random() * pool.length)]
           result = {
             id: file.fullPath,
             kind: 'video',
@@ -161,6 +166,8 @@ const randomWalkItem = async (): Promise<MediaItem | null> => {
           }
         }
       } else {
+        // 已读的文件夹路径直接命中排除，省一次 getFolderInfo
+        if (exclude?.has(path)) continue
         const info = await window.media.getFolderInfo(path)
         if (info && info.contentType !== 'empty') {
           result = {
@@ -182,6 +189,26 @@ const randomWalkItem = async (): Promise<MediaItem | null> => {
 }
 
 const provideRandomItem = randomWalkItem
+
+// 未读随机：浏览历史（按模块过滤）没有记录过的作品。"已读"以 browse_history
+// 为准（卡片点击与随机打开都会写入；该表按设置上限裁剪，超出的旧记录会被
+// 清理，对未读随机的实际影响只是极早以前读过的作品可能再次出现）
+const randomUnreadItem = async (): Promise<MediaItem | null> => {
+  try {
+    const records = await window.browseHistory.getBrowseHistory(1000000, namespace.value)
+    return await randomWalkItem(new Set(records.map((r: any) => r.fullPath)))
+  } catch (e) {
+    console.warn('读取浏览历史失败，未读随机退化为全范围', e)
+    return randomWalkItem()
+  }
+}
+
+// 随机打开也计入浏览历史：卡片点击本就记录，不记的话未读随机会反复喂同一部
+const onRandomOpen = (item: MediaItem) => {
+  void window.browseHistory.addBrowseHistory(item.path || '', namespace.value).catch((e) => {
+    console.error('记录浏览历史失败:', e)
+  })
+}
 
 // 收藏内随机：从收藏表随机挑一条并取详情，路径失效（已被移动/删除）时换一条重试
 const randomFavoriteItem = async (): Promise<MediaItem | null> => {
@@ -221,7 +248,9 @@ const {
       toMediaItem(folder)
     ),
   getRandomItem: provideRandomItem,
-  getRandomFavoriteItem: randomFavoriteItem
+  getRandomFavoriteItem: randomFavoriteItem,
+  getRandomUnreadItem: randomUnreadItem,
+  onRandomOpen
 })
 
 // ===== 关闭阅读器：按卡片类型走对应倒放 =====
