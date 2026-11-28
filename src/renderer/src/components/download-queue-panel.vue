@@ -3,8 +3,26 @@
     <n-drawer-content>
       <template #header>
         <div class="drawer-header">
-          <span>任务队列</span>
-          <n-button size="tiny" quaternary @click="onClearFinished">清除已完成</n-button>
+          <div class="drawer-header__left">
+            <span>任务队列</span>
+            <span v-if="selectedCount" class="sel-count">已选 {{ selectedCount }}</span>
+          </div>
+          <div class="drawer-header__right">
+            <n-button
+              size="tiny"
+              quaternary
+              :disabled="!queue.tasks.length"
+              @click="toggleSelectAll"
+            >
+              {{ allSelected ? '取消全选' : '全选' }}
+            </n-button>
+            <n-dropdown trigger="click" :options="batchMenuOptions" @select="onBatchSelect">
+              <n-button size="tiny" quaternary title="批量操作">
+                <n-icon size="16"><EllipsisVerticalOutline /></n-icon>
+              </n-button>
+            </n-dropdown>
+            <n-button size="tiny" quaternary @click="onClearFinished">清除已完成</n-button>
+          </div>
         </div>
       </template>
       <div class="task-list">
@@ -19,8 +37,13 @@
             :overscan="2"
             class="download-virtual-grid"
           >
-            <template #default="{ item: t }">
-              <div class="ticket" :data-task-id="t.id">
+            <template #default="{ item: t, index }">
+              <div
+                class="ticket"
+                :class="{ selected: isSelected(t) }"
+                :data-task-id="t.id"
+                @click="onTicketClick(t, index, $event)"
+              >
                 <!-- 右下角站点水印（非站点任务回退移动图标） -->
                 <div class="watermark">
                   <img v-if="siteIcon(t.site)" :src="siteIcon(t.site)" alt="" />
@@ -73,7 +96,7 @@
                       <span
                         class="rail-status openable"
                         :class="t.status"
-                        @click="onOpenLocalFile(t.localFilePath)"
+                        @click.stop="onOpenLocalFile(t.localFilePath)"
                       >
                         {{ statusLabel(t.status, t) }}
                       </span>
@@ -105,7 +128,7 @@
                         :style="{ width: calcPercent(t) + '%' }"
                       ></div>
                     </div>
-                    <div class="t-acts-slot">
+                    <div class="t-acts-slot" @click.stop>
                       <n-button
                         v-if="t.status === 'running'"
                         quaternary
@@ -179,6 +202,16 @@
 <script setup lang="ts">
 import VirtualGrid from './virtual-grid.vue'
 import { queue } from '@renderer/plugins/store/downloadQueue'
+import { useMessage } from 'naive-ui'
+import {
+  PauseOutline,
+  PlayOutline,
+  TrashOutline,
+  RefreshOutline,
+  EllipsisVerticalOutline
+} from '@vicons/ionicons5'
+
+const message = useMessage()
 
 function statusLabel(s: string, t?: any) {
   // 本地移动任务运行中显示"移动中"
@@ -205,7 +238,6 @@ import huangguoImg from '@renderer/assets/huangguo.png'
 import yfantasyImg from '@renderer/assets/yfantasy.png'
 import pornhubImg from '@renderer/assets/pornhub.ico'
 import fourkhdImg from '@renderer/assets/4khd.png'
-import { PauseOutline, PlayOutline, TrashOutline, RefreshOutline } from '@vicons/ionicons5'
 import { FolderArrowRight24Regular } from '@vicons/fluent'
 import { formatFileSize } from '@renderer/utils/format'
 
@@ -267,6 +299,83 @@ function onClearFinished() {
 }
 function onOpenLocalFile(path) {
   window.systemInterface.openExplorer(path)
+}
+
+// ===== 多选（点击卡片切换选中，Shift 点击范围选择）=====
+const selectedIds = ref(new Set<string>())
+// Shift 范围选择的锚点（最近一次单选的任务下标）
+const anchorIndex = ref(-1)
+
+const allSelected = computed(
+  () => queue.tasks.length > 0 && queue.tasks.every((t: any) => selectedIds.value.has(t.id))
+)
+const selectedCount = computed(() => selectedIds.value.size)
+const isSelected = (t: any) => selectedIds.value.has(t.id)
+
+// 任务列表变化（批量删除/清除已完成/任务完成置顶重排）后修剪选择集与锚点
+watch(
+  () => queue.tasks.map((t: any) => t.id).join('\u0000'),
+  () => {
+    const live = new Set(queue.tasks.map((t: any) => t.id))
+    const pruned = new Set([...selectedIds.value].filter((id) => live.has(id)))
+    if (pruned.size !== selectedIds.value.size) selectedIds.value = pruned
+    if (anchorIndex.value >= queue.tasks.length) anchorIndex.value = -1
+  }
+)
+
+function onTicketClick(t: any, index: number, e: MouseEvent) {
+  const next = new Set(selectedIds.value)
+  if (e.shiftKey && anchorIndex.value >= 0 && index >= 0) {
+    // Shift：从锚点到当前任务的范围全选（锚点保持，可继续扩展/换向）
+    const [from, to] = index >= anchorIndex.value ? [anchorIndex.value, index] : [index, anchorIndex.value]
+    for (let i = from; i <= to; i++) next.add(queue.tasks[i].id)
+  } else {
+    next.has(t.id) ? next.delete(t.id) : next.add(t.id)
+    anchorIndex.value = index
+  }
+  selectedIds.value = next
+}
+
+function toggleSelectAll() {
+  selectedIds.value = allSelected.value
+    ? new Set()
+    : new Set(queue.tasks.map((t: any) => t.id))
+}
+
+// ===== 批量操作（⋮ 下拉）：只作用于选中集中状态匹配的任务 =====
+const eligibleCount = (pred: (t: any) => boolean) =>
+  queue.tasks.filter((t: any) => selectedIds.value.has(t.id) && pred(t)).length
+
+const batchMenuOptions = computed(() => {
+  const suffix = (n: number) => (n > 0 ? `（${n}）` : '')
+  const startN = eligibleCount((t) => t.status === 'paused')
+  const pauseN = eligibleCount((t) => ['pending', 'running'].includes(t.status))
+  const retryN = eligibleCount((t) => ['error', 'canceled'].includes(t.status))
+  const deleteN = selectedCount.value
+  return [
+    { label: `批量开始${suffix(startN)}`, key: 'start', disabled: startN === 0 },
+    { label: `批量暂停${suffix(pauseN)}`, key: 'pause', disabled: pauseN === 0 },
+    { label: `批量重试${suffix(retryN)}`, key: 'retry', disabled: retryN === 0 },
+    { label: `批量删除${suffix(deleteN)}`, key: 'delete', disabled: deleteN === 0 }
+  ]
+})
+
+function onBatchSelect(key: string) {
+  const apply = (label: string, pred: (t: any) => boolean, run: (id: string) => void) => {
+    const targets = queue.tasks.filter((t: any) => selectedIds.value.has(t.id) && pred(t))
+    if (!targets.length) {
+      message.warning(`选中的任务里没有可${label}的`)
+      return
+    }
+    targets.forEach((t: any) => run(t.id))
+    message.success(`已${label} ${targets.length} 个任务`)
+  }
+  if (key === 'start') apply('开始', (t) => t.status === 'paused', (id) => queue.resumeTask(id))
+  else if (key === 'pause')
+    apply('暂停', (t) => ['pending', 'running'].includes(t.status), (id) => queue.pauseTask(id))
+  else if (key === 'retry')
+    apply('重试', (t) => ['error', 'canceled'].includes(t.status), (id) => queue.retryTask(id))
+  else if (key === 'delete') apply('删除', () => true, (id) => queue.deleteTask(id))
 }
 </script>
 
@@ -389,7 +498,8 @@ function onOpenLocalFile(path) {
   height: 100%;
   border-radius: 12px;
   background: #fffdf8;
-  // border: 1px solid rgba(74, 70, 86, 0.12);
+  // 透明基底描边（border-box）：悬浮/选中换色不引起内容回流
+  border: 1.5px solid transparent;
   box-shadow: 0 2px 6px -2px rgba(31, 28, 40, 0.12);
   transition:
     transform 0.18s ease,
@@ -406,6 +516,19 @@ function onOpenLocalFile(path) {
     box-shadow:
       0 8px 20px -8px rgba(31, 28, 40, 0.45),
       0 2px 6px -2px rgba(31, 28, 40, 0.18);
+  }
+
+  // 多选选中态：琥珀描边 + 暖底 + 光晕（border-box，不改变 84px 卡高）
+  &.selected {
+    border: 1.5px solid #ff9205;
+    background: #fff8ec;
+    box-shadow:
+      0 0 0 3px rgba(255, 146, 5, 0.18),
+      0 8px 20px -8px rgba(255, 146, 5, 0.35);
+
+    &:hover {
+      border-color: #ff9205;
+    }
   }
 }
 
@@ -753,9 +876,31 @@ function onOpenLocalFile(path) {
   align-items: center;
   justify-content: space-between;
 
-  span {
-    color: #26232f;
+  &__left {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
+
+    > span:first-child {
+      color: #26232f;
+      font-weight: 600;
+    }
+  }
+
+  .sel-count {
+    color: #8a5300;
+    font-size: 11px;
     font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  &__right {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
   }
 }
 </style>
