@@ -1,6 +1,6 @@
 import { ref, shallowRef, nextTick, watch, onMounted, onUnmounted, type Ref } from 'vue'
 import type { MediaItem } from '@/typings/media'
-import { armImmersiveLayout } from '@renderer/views/reader/reader-state'
+import { immersiveCover } from '@renderer/views/reader/reader-state'
 
 /**
  * 本地绝对路径转 file:/// URL。
@@ -367,12 +367,22 @@ function layoutBoxOf(el: HTMLElement): DOMRect {
   )
 }
 
-/** 创建飞行层：定位成阅读器区域矩形并裁剪（.reader-host 边界，与应用侧栏
- *  无关；未标记时退回视口）。光盘与书本共用同一层样式 */
-function createFlyingLayer(cardEl: HTMLElement) {
-  const hostRect =
+/** 阅读器铺满的目标矩形：沉浸式盖住模式下为视口（布局不动、overlay 钉在
+ *  视口盖住侧栏/顶栏），否则为卡片所在的阅读区（.reader-host）。打开与
+ *  关闭的飞行层/舞台/底板几何全部以它为基准，保证动画落位与 overlay
+ *  实际位置一致、Teleport 归还时不跳 */
+function readerHostRect(cardEl: HTMLElement): DOMRect {
+  if (immersiveCover.value) return document.documentElement.getBoundingClientRect()
+  return (
     cardEl.closest('.reader-host')?.getBoundingClientRect() ??
     document.documentElement.getBoundingClientRect()
+  )
+}
+
+/** 创建飞行层：定位成阅读器铺满目标矩形并裁剪（普通模式为 .reader-host
+ *  边界，沉浸式为视口）。光盘与书本共用同一层样式 */
+function createFlyingLayer(cardEl: HTMLElement) {
+  const hostRect = readerHostRect(cardEl)
   const layer = document.createElement('div')
   layer.className = 'flying-disc-layer'
   layer.style.left = `${hostRect.left}px`
@@ -452,7 +462,7 @@ function contentBackdropTransform(rect: DOMRect, hostRect: DOMRect): string {
  * 打断：任何在飞动画被本次打开顶掉（settle 立即收场）；本飞行自身在关闭
  * 打断时由 reverseBookOpen 原地倒放（见 flyBookClose）。
  */
-export async function flyBookOpen(cardEl: HTMLElement | undefined, onArrive: () => void) {
+export function flyBookOpen(cardEl: HTMLElement | undefined, onArrive: () => void) {
   // 任何在飞的动画被本次打开顶掉：立即收场（恢复其卡片与层级）
   if (activeFlight) settleFlight(activeFlight)
   if (!cardEl) {
@@ -464,11 +474,6 @@ export async function flyBookOpen(cardEl: HTMLElement | undefined, onArrive: () 
     onArrive()
     return
   }
-
-  // 沉浸式阅读：先等主布局收起侧栏/顶部栏再量几何，飞行层与舞台矩形
-  // 才落在铺满后的内容区上（阅读器随后经 onArrive 挂载，Teleport 归还时
-  // 矩形一致无跳动）
-  await armImmersiveLayout()
 
   // 起手停掉悬浮倾斜并瞬间回平再量布局盒：倾斜跟动的 rAF 循环会把清掉的
   // 倾斜写回（书身回倾、克隆停在平放位即错位）；且带着倾斜反推布局盒
@@ -870,7 +875,7 @@ const HOLE_BASE_RADIUS = 10
  * 即取消——reverseDiscOpen 原地倒放合回；被其它打开/关闭顶掉则 settle
  * 立即收场（真封面走自带过渡柔和合上）。
  */
-export async function flyDiscOpen(cardEl: HTMLElement | undefined, onArrive: () => void) {
+export function flyDiscOpen(cardEl: HTMLElement | undefined, onArrive: () => void) {
   if (activeFlight) settleFlight(activeFlight)
   if (!cardEl) {
     onArrive()
@@ -882,9 +887,6 @@ export async function flyDiscOpen(cardEl: HTMLElement | undefined, onArrive: () 
     return
   }
 
-  // 沉浸式阅读：先等主布局收起侧栏/顶部栏再量几何（与书本飞行同因）
-  await armImmersiveLayout()
-
   // 同书本飞行：停掉悬浮倾斜并瞬间回平，克隆按平放姿态定位（动画期间盒身
   // 姿态静止，不随鼠标漂移）；禁指针防倾斜跟动在动画中重启
   stopCardTilt(cardEl)
@@ -892,9 +894,7 @@ export async function flyDiscOpen(cardEl: HTMLElement | undefined, onArrive: () 
   cardEl.style.transform = ''
   cardEl.style.pointerEvents = 'none'
   const rect = disc.getBoundingClientRect()
-  const hostRect =
-    cardEl.closest('.reader-host')?.getBoundingClientRect() ??
-    document.documentElement.getBoundingClientRect()
+  const hostRect = readerHostRect(cardEl)
 
   // 飞行层：直接定位成阅读器区域矩形并裁剪（见 style.css 的 overflow）——
   // 黑洞随便放多大都被裁在阅读器范围内，侧栏不被动黑；透视供盘片 Z 弹出
@@ -1184,11 +1184,9 @@ export function flyDiscClose(
   cardEl.style.transform = ''
   cardEl.style.pointerEvents = 'none'
   const rect = disc.getBoundingClientRect()
-  const hostRect =
-    cardEl.closest('.reader-host')?.getBoundingClientRect() ??
-    document.documentElement.getBoundingClientRect()
+  const hostRect = readerHostRect(cardEl)
 
-  // 飞行层：定位成阅读器区域矩形并裁剪（同打开）
+  // 飞行层：定位成阅读器铺满目标矩形并裁剪（同打开）
   const layer = document.createElement('div')
   layer.className = 'flying-disc-layer'
   layer.style.left = `${hostRect.left}px`

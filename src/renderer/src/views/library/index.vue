@@ -25,9 +25,10 @@
 
     <!-- 全屏阅读器覆盖层：书本打开过渡期间 Teleport 进内容舞台、从书位放大到
          全屏（舞台与覆盖层矩形一致，过渡结束归还原位，见 use-media-card 的
-         flyStageEl）；光盘打开不经舞台，黑洞直接切入 -->
-    <Teleport :to="flyStageEl || 'body'" :disabled="!flyStageEl">
-      <div v-if="isOpen" class="reader-overlay">
+         flyStageEl）；沉浸式盖住模式下平时也 Teleport 到 body 钉在视口，
+         直接盖住侧栏与顶部栏 -->
+    <Teleport :to="overlayTarget || 'body'" :disabled="!overlayTarget">
+      <div v-if="isOpen" class="reader-overlay" :class="{ 'immersive-cover': immersiveCover }">
         <reader-view
           :key="currentItem?.path"
           v-bind="
@@ -55,10 +56,22 @@ import ResourceBrowser from '@renderer/components/resource-browser.vue'
 import ReaderView from '@renderer/views/reader/index.vue'
 import { useMediaOpen } from '@renderer/composables/use-media-open'
 import { flyStageEl, flyBookClose, flyDiscClose } from '@renderer/composables/use-media-card'
+import { immersiveCover } from '@renderer/views/reader/reader-state'
 import { useSettingStore } from '@renderer/plugins/store'
 
 const route = useRoute()
 const settingStore = useSettingStore()
+
+// ===== 阅读器 overlay 挂载点 =====
+// 飞行动画期间进内容舞台（flyStageEl）；沉浸式盖住模式下平时 Teleport 到
+// body 钉在视口；其余时间原地待在内容区。库视图被 keep-alive 切走时
+// 收回原地（跟随库视图进缓存容器），避免钉在视口的 overlay 浮在别的页面上
+const libActive = ref(true)
+onActivated(() => (libActive.value = true))
+onDeactivated(() => (libActive.value = false))
+const overlayTarget = computed(
+  () => flyStageEl.value || (immersiveCover.value && libActive.value ? 'body' : null)
+)
 
 // 同一组件服务 book/video 两个路由，按路由名区分行为
 const mode = computed(() => (route.name === 'video' ? 'video' : 'book'))
@@ -251,5 +264,14 @@ const handleCloseMedia = () => {
   bottom: 0;
   z-index: 100;
   background: #000;
+
+  /* 沉浸式（盖住式）：Teleport 到 body 后 fixed 钉在视口盖住侧栏与顶部栏；
+     飞行期间在内容舞台内（transform 祖先）时 fixed 退化为相对舞台锚定，
+     舞台矩形即视口矩形，两种锚定位置一致 */
+  &.immersive-cover {
+    position: fixed;
+    inset: 0;
+    z-index: 2000;
+  }
 }
 </style>

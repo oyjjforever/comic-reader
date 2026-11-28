@@ -214,19 +214,22 @@
         />
       </div>
 
-      <!-- 全屏播放器覆盖层 -->
-      <div v-if="isReading" class="reader-overlay">
-        <reader-view
-          :key="currentFilePath"
-          :file-path="encodeURIComponent(currentFilePath)"
-          module="video"
-          :has-next="hasNext"
-          :has-prev="hasPrev"
-          @close="closeReader"
-          @next="loadNext"
-          @prev="loadPrev"
-        />
-      </div>
+      <!-- 全屏播放器覆盖层：沉浸式盖住模式下 Teleport 到 body 钉在视口，
+           盖住侧栏与顶部栏；平时原地铺满内容区 -->
+      <Teleport to="body" :disabled="!immersiveCover">
+        <div v-if="isReading" class="reader-overlay" :class="{ 'immersive-cover': immersiveCover }">
+          <reader-view
+            :key="currentFilePath"
+            :file-path="encodeURIComponent(currentFilePath)"
+            module="video"
+            :has-next="hasNext"
+            :has-prev="hasPrev"
+            @close="closeReader"
+            @next="loadNext"
+            @prev="loadPrev"
+          />
+        </div>
+      </Teleport>
 
       <!-- 在线流媒体播放器覆盖层 -->
       <div v-if="onlinePlayer.show" class="online-player">
@@ -284,6 +287,7 @@ import Hls from 'hls.js'
 import ResponsiveVirtualGrid from '@renderer/components/responsive-virtual-grid.vue'
 import BtLinksDialog from '@renderer/components/bt-links-dialog.vue'
 import ReaderView from '@renderer/views/reader/index.vue'
+import { immersiveCover } from '@renderer/views/reader/reader-state'
 import { useSettingStore } from '@renderer/plugins/store'
 
 interface Actress {
@@ -935,6 +939,13 @@ onMounted(async () => {
   bottom: 0;
   z-index: 100;
   background: #000;
+
+  /* 沉浸式（盖住式）：Teleport 到 body 后 fixed 钉在视口盖住侧栏与顶部栏 */
+  &.immersive-cover {
+    position: fixed;
+    inset: 0;
+    z-index: 2000;
+  }
 }
 
 .verify-overlay {

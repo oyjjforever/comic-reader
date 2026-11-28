@@ -1,118 +1,124 @@
 <template>
-  <div class="general-reader" @click="onReaderRootClick">
-    <reader-controls
-      :current-page="page.index + 1"
-      :total-pages="page.total"
-      :show-auto-play="true"
-      :is-auto-playing="isAutoPlaying"
-      :show-zoom-controls="false"
-      :zoom-percent="zoomLevel * 100"
-      :show-rating="showRating"
-      :rating="currentRating"
-      :show-progress="showProgressBar"
-      :disabled-prev="page.index <= 0 && !props.hasPrev"
-      :disabled-next="page.index >= page.total - pagesPerView && !props.hasNext"
-      :has-next="props.hasNext"
-      :has-prev="props.hasPrev"
-      :page-label="pageLabel"
-      :wheel-passthrough="isImageReading && isScrollMode"
-      @back="goBack"
-      @toggleFullscreen="toggleFullscreen"
-      @toggleAutoPlay="toggleAutoPlay"
-      @prev="prevPage"
-      @next="nextPage"
-      @rate="onRate"
-      @page-jump="handlePageJump"
-      @progress-input="handleProgressChange"
-      @toggleProgress="toggleProgressBar"
+  <Teleport to="body" :disabled="!coverViewport">
+    <div
+      class="general-reader"
+      :class="{ 'cover-viewport': coverViewport }"
+      @click="onReaderRootClick"
     >
-      <!-- 阅读设置按钮（仅图片阅读时显示）：hover 弹出设置面板 -->
-      <template v-if="isImageReading" #right-extra>
-        <button
-          class="control-button"
-          :class="{ active: showReaderSettings }"
-          title="阅读设置"
-          @mouseenter="onSettingsButtonEnter"
-          @mouseleave="onSettingsButtonLeave"
-        >
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-            <path
-              d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"
-            />
-          </svg>
-        </button>
-      </template>
-      <div class="reader-container">
-        <component
-          :is="readerComponent"
-          :file="currentFile"
-          :next-file="nextFileInPair"
-          :list="page.list"
-          @scroll-page="handleScrollPage"
-        ></component>
-      </div>
-    </reader-controls>
-
-    <!-- 阅读设置面板：顶栏下方浮层，hover 按钮显示，鼠标离开按钮/面板后收起 -->
-    <transition name="reader-settings">
-      <div
-        v-if="showReaderSettings && isImageReading"
-        class="reader-settings"
-        @mouseenter="onSettingsPanelEnter"
-        @mouseleave="onSettingsPanelLeave"
+      <reader-controls
+        :current-page="page.index + 1"
+        :total-pages="page.total"
+        :show-auto-play="true"
+        :is-auto-playing="isAutoPlaying"
+        :show-zoom-controls="false"
+        :zoom-percent="zoomLevel * 100"
+        :show-rating="showRating"
+        :rating="currentRating"
+        :show-progress="showProgressBar"
+        :disabled-prev="page.index <= 0 && !props.hasPrev"
+        :disabled-next="page.index >= page.total - pagesPerView && !props.hasNext"
+        :has-next="props.hasNext"
+        :has-prev="props.hasPrev"
+        :page-label="pageLabel"
+        :wheel-passthrough="isImageReading && isScrollMode"
+        @back="goBack"
+        @toggleFullscreen="toggleFullscreen"
+        @toggleAutoPlay="toggleAutoPlay"
+        @prev="prevPage"
+        @next="nextPage"
+        @rate="onRate"
+        @page-jump="handlePageJump"
+        @progress-input="handleProgressChange"
+        @toggleProgress="toggleProgressBar"
       >
-        <div class="reader-settings__row">
-          <span class="reader-settings__label">阅读模式</span>
-          <div class="reader-settings__options">
-            <button :class="{ active: !isScrollMode }" @click="onSetReadingMode('page')">
-              左右翻页
-            </button>
-            <button :class="{ active: isScrollMode }" @click="onSetReadingMode('scroll')">
-              上下滚动
-            </button>
-          </div>
+        <!-- 阅读设置按钮（仅图片阅读时显示）：hover 弹出设置面板 -->
+        <template v-if="isImageReading" #right-extra>
+          <button
+            class="control-button"
+            :class="{ active: showReaderSettings }"
+            title="阅读设置"
+            @mouseenter="onSettingsButtonEnter"
+            @mouseleave="onSettingsButtonLeave"
+          >
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+              <path
+                d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"
+              />
+            </svg>
+          </button>
+        </template>
+        <div class="reader-container">
+          <component
+            :is="readerComponent"
+            :file="currentFile"
+            :next-file="nextFileInPair"
+            :list="page.list"
+            @scroll-page="handleScrollPage"
+          ></component>
         </div>
-        <div class="reader-settings__row" :class="{ 'row-disabled': isScrollMode }">
-          <span class="reader-settings__label">页面模式</span>
-          <div class="reader-settings__options">
-            <button :class="{ active: !doublePageMode }" @click="onSetDoublePage(false)">
-              单页
-            </button>
-            <button :class="{ active: doublePageMode }" @click="onSetDoublePage(true)">
-              双页
-            </button>
-          </div>
-        </div>
-        <div class="reader-settings__row" :class="{ 'row-disabled': isScrollMode }">
-          <span class="reader-settings__label">翻页方向</span>
-          <div class="reader-settings__options">
-            <button :class="{ active: !isManga }" @click="onSetPageDirection('normal')">
-              普通模式
-            </button>
-            <button :class="{ active: isManga }" @click="onSetPageDirection('manga')">
-              日漫模式
-            </button>
-          </div>
-        </div>
-      </div>
-    </transition>
+      </reader-controls>
 
-    <!-- 缩略图抽屉：挂在根容器（reader-controls 内祖先有 transform 且根节点劫持 wheel，
+      <!-- 阅读设置面板：顶栏下方浮层，hover 按钮显示，鼠标离开按钮/面板后收起 -->
+      <transition name="reader-settings">
+        <div
+          v-if="showReaderSettings && isImageReading"
+          class="reader-settings"
+          @mouseenter="onSettingsPanelEnter"
+          @mouseleave="onSettingsPanelLeave"
+        >
+          <div class="reader-settings__row">
+            <span class="reader-settings__label">阅读模式</span>
+            <div class="reader-settings__options">
+              <button :class="{ active: !isScrollMode }" @click="onSetReadingMode('page')">
+                左右翻页
+              </button>
+              <button :class="{ active: isScrollMode }" @click="onSetReadingMode('scroll')">
+                上下滚动
+              </button>
+            </div>
+          </div>
+          <div class="reader-settings__row" :class="{ 'row-disabled': isScrollMode }">
+            <span class="reader-settings__label">页面模式</span>
+            <div class="reader-settings__options">
+              <button :class="{ active: !doublePageMode }" @click="onSetDoublePage(false)">
+                单页
+              </button>
+              <button :class="{ active: doublePageMode }" @click="onSetDoublePage(true)">
+                双页
+              </button>
+            </div>
+          </div>
+          <div class="reader-settings__row" :class="{ 'row-disabled': isScrollMode }">
+            <span class="reader-settings__label">翻页方向</span>
+            <div class="reader-settings__options">
+              <button :class="{ active: !isManga }" @click="onSetPageDirection('normal')">
+                普通模式
+              </button>
+              <button :class="{ active: isManga }" @click="onSetPageDirection('manga')">
+                日漫模式
+              </button>
+            </div>
+          </div>
+        </div>
+      </transition>
+
+      <!-- 缩略图抽屉：挂在根容器（reader-controls 内祖先有 transform 且根节点劫持 wheel，
          放里面会导致全屏 fixed 失效、面板滚动变翻页）。
          数据源在下方 thumbSource（目录清单 + 封面解析），面板只管交互与展示 -->
-    <thumbnail-panel
-      v-if="thumbFolderPath && page.total > 1"
-      :items="thumbItems"
-      :resolve="thumbResolve"
-      :loading="thumbLoading"
-      :title="thumbFolderName"
-      :current-keys="thumbCurrentPaths"
-      :reset-key="thumbFolderPath"
-      empty-text="该作品下没有可显示的媒体文件"
-      @jump="onThumbJump"
-      @open="loadThumbs"
-    />
-  </div>
+      <thumbnail-panel
+        v-if="thumbFolderPath && page.total > 1"
+        :items="thumbItems"
+        :resolve="thumbResolve"
+        :loading="thumbLoading"
+        :title="thumbFolderName"
+        :current-keys="thumbCurrentPaths"
+        :reset-key="thumbFolderPath"
+        empty-text="该作品下没有可显示的媒体文件"
+        @jump="onThumbJump"
+        @open="loadThumbs"
+      />
+    </div>
+  </Teleport>
 </template>
 
 <script setup lang="ts">
@@ -134,7 +140,7 @@ import {
   pageDirection,
   setPageDirection,
   imageZoom,
-  engageReaderActive
+  immersiveCover
 } from './reader-state'
 import { useMessage } from 'naive-ui'
 import { reactive } from 'vue'
@@ -353,28 +359,18 @@ watch(workPath, () => {
   loadRating()
 })
 
-// 沉浸式阅读：向主布局上报「阅读界面激活」，配合设置收起侧栏/顶部栏。
-// keep-alive 缓存的路由模式下切走是 deactivated（组件不卸载），须及时归还
-// 界面，切回时 activated 重新计入
-let disengageReaderActive: ReturnType<typeof engageReaderActive> | null = null
-const engageActive = () => {
-  if (!disengageReaderActive) disengageReaderActive = engageReaderActive()
-}
-const disengageActive = () => {
-  disengageReaderActive?.()
-  disengageReaderActive = null
-}
+// 沉浸式（盖住式）路由模式：无 props 路径 = 路由进入，阅读器 Teleport 到
+// body 钉在视口，盖住侧栏与顶部栏；overlay 模式（书架/missav 传入 props
+// 路径）由各自的 .reader-overlay 负责钉视口，这里不重复处理
+const coverViewport = computed(() => immersiveCover.value && !props.folderPath && !props.filePath)
+
 onMounted(() => {
   fetchData()
   loadRating()
-  engageActive()
   window.addEventListener('mousedown', handleMouseDown)
 })
-onActivated(engageActive)
-onDeactivated(disengageActive)
 onUnmounted(() => {
   stopAutoPlay()
-  disengageActive()
   window.removeEventListener('mousedown', handleMouseDown)
   if (settingsHideTimer) {
     clearTimeout(settingsHideTimer)
@@ -569,6 +565,15 @@ const goBack = () => {
   position: relative;
   height: 100%;
   width: 100%;
+
+  /* 沉浸式（路由模式）：Teleport 到 body 后 fixed 钉在视口，盖住侧栏与顶部栏 */
+  &.cover-viewport {
+    position: fixed;
+    inset: 0;
+    z-index: 2000;
+    background: #000;
+  }
+
   .reader-container {
     height: 100%;
     width: 100%;

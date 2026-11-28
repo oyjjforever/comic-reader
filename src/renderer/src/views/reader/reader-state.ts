@@ -1,4 +1,4 @@
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import pinia, { useSettingStore } from '@renderer/plugins/store'
 
 const settingStore = useSettingStore(pinia)
@@ -27,41 +27,12 @@ export const autoPlayInterval = computed(() => {
   return (Number.isFinite(seconds) && seconds > 0 ? seconds : 3) * 1000
 })
 
-// ===== 沉浸式阅读（设置项 immersiveReading）=====
-// 主布局据 readerActive 收起侧栏与顶部栏，让阅读界面铺满整个应用。
-// readerActiveCount 统计挂载中的阅读器实例（书架/视频 overlay、站点、路由
-// 模式共用同一个阅读器组件，在组件内配对上报）；immersiveArmed 供卡片打开
-// 动画起手提前置位——飞行层要在量几何前先让布局收起（否则层矩形与铺满后
-// 的内容区错位），阅读器挂载后由下方 watch 归零，异常未挂载由看门狗兜底
-const readerActiveCount = ref(0)
-const immersiveArmed = ref(false)
-export const readerActive = computed(() => readerActiveCount.value > 0 || immersiveArmed.value)
-
-watch(readerActiveCount, (count) => {
-  if (count > 0) immersiveArmed.value = false
-})
-
-/** 阅读器实例登记激活：返回幂等的解除函数，供 mounted/activated 与 unmounted/deactivated 配对调用 */
-export function engageReaderActive() {
-  readerActiveCount.value++
-  let disengaged = false
-  return () => {
-    if (disengaged) return
-    disengaged = true
-    readerActiveCount.value--
-  }
-}
-
-/** 卡片打开动画起手：沉浸式开启时提前置位并等主布局收起后再继续量飞行几何 */
-export async function armImmersiveLayout() {
-  if (!settingStore.setting.immersiveReading || readerActive.value) return
-  immersiveArmed.value = true
-  // 看门狗：置位后阅读器始终未挂载的异常路径下归还界面，防侧栏/顶部栏被永久盖住
-  window.setTimeout(() => {
-    if (readerActiveCount.value === 0) immersiveArmed.value = false
-  }, 2000)
-  await nextTick()
-}
+// ===== 沉浸式阅读（盖住式，设置项 immersiveReading）=====
+// 布局不动：阅读器 overlay Teleport 到 body 后 fixed 钉在视口，直接盖住
+// 侧栏与顶部栏；飞行动画的层/舞台也以视口为目标矩形——黑色画面扩开时把
+// 原界面逐渐吞掉、收拢时逐步露出。书架/视频 overlay、missav、路由模式
+// 三个入口与 use-media-card 的几何取点共用这一开关
+export const immersiveCover = computed(() => settingStore.setting.immersiveReading ?? false)
 
 // 切换并持久化到设置（阅读器内的开关按钮与设置页共用同一份数据）
 export function setShowReaderProgress(value: boolean) {
