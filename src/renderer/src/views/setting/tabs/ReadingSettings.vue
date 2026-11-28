@@ -1,5 +1,12 @@
 <template>
   <n-form :model="modelValue">
+    <n-form-item path="immersiveReading" label="沉浸式阅读（进入阅读时铺满整个应用）">
+      <n-switch
+        :value="modelValue.immersiveReading"
+        @update:value="(value) => updateSetting('immersiveReading', value)"
+      />
+    </n-form-item>
+
     <n-form-item path="doublePageMode" label="漫画双页模式（一屏两页）">
       <n-switch
         :value="modelValue.doublePageMode"

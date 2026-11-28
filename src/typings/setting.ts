@@ -62,6 +62,8 @@ export type setting = {
     controlsDisplayMode?: 'hover' | 'click'
     // 阅读器自动播放间隔（秒）
     autoPlayInterval?: number
+    // 沉浸式阅读：进入阅读界面时铺满整个应用（盖住侧边栏与顶部栏）
+    immersiveReading?: boolean
     // 关闭时最小化到托盘（原 close-config.json，已合并入库）
     closeToTray?: boolean
     // 关闭时不再提醒（原 close-config.json，已合并入库）

@@ -1,5 +1,6 @@
 import { ref, shallowRef, nextTick, watch, onMounted, onUnmounted, type Ref } from 'vue'
 import type { MediaItem } from '@/typings/media'
+import { armImmersiveLayout } from '@renderer/views/reader/reader-state'
 
 /**
  * 本地绝对路径转 file:/// URL。
@@ -451,7 +452,7 @@ function contentBackdropTransform(rect: DOMRect, hostRect: DOMRect): string {
  * 打断：任何在飞动画被本次打开顶掉（settle 立即收场）；本飞行自身在关闭
  * 打断时由 reverseBookOpen 原地倒放（见 flyBookClose）。
  */
-export function flyBookOpen(cardEl: HTMLElement | undefined, onArrive: () => void) {
+export async function flyBookOpen(cardEl: HTMLElement | undefined, onArrive: () => void) {
   // 任何在飞的动画被本次打开顶掉：立即收场（恢复其卡片与层级）
   if (activeFlight) settleFlight(activeFlight)
   if (!cardEl) {
@@ -463,6 +464,11 @@ export function flyBookOpen(cardEl: HTMLElement | undefined, onArrive: () => voi
     onArrive()
     return
   }
+
+  // 沉浸式阅读：先等主布局收起侧栏/顶部栏再量几何，飞行层与舞台矩形
+  // 才落在铺满后的内容区上（阅读器随后经 onArrive 挂载，Teleport 归还时
+  // 矩形一致无跳动）
+  await armImmersiveLayout()
 
   // 起手停掉悬浮倾斜并瞬间回平再量布局盒：倾斜跟动的 rAF 循环会把清掉的
   // 倾斜写回（书身回倾、克隆停在平放位即错位）；且带着倾斜反推布局盒
@@ -864,7 +870,7 @@ const HOLE_BASE_RADIUS = 10
  * 即取消——reverseDiscOpen 原地倒放合回；被其它打开/关闭顶掉则 settle
  * 立即收场（真封面走自带过渡柔和合上）。
  */
-export function flyDiscOpen(cardEl: HTMLElement | undefined, onArrive: () => void) {
+export async function flyDiscOpen(cardEl: HTMLElement | undefined, onArrive: () => void) {
   if (activeFlight) settleFlight(activeFlight)
   if (!cardEl) {
     onArrive()
@@ -875,6 +881,9 @@ export function flyDiscOpen(cardEl: HTMLElement | undefined, onArrive: () => voi
     onArrive()
     return
   }
+
+  // 沉浸式阅读：先等主布局收起侧栏/顶部栏再量几何（与书本飞行同因）
+  await armImmersiveLayout()
 
   // 同书本飞行：停掉悬浮倾斜并瞬间回平，克隆按平放姿态定位（动画期间盒身
   // 姿态静止，不随鼠标漂移）；禁指针防倾斜跟动在动画中重启

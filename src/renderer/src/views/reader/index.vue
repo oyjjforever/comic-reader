@@ -133,7 +133,8 @@ import {
   setReadingMode,
   pageDirection,
   setPageDirection,
-  imageZoom
+  imageZoom,
+  engageReaderActive
 } from './reader-state'
 import { useMessage } from 'naive-ui'
 import { reactive } from 'vue'
@@ -352,13 +353,28 @@ watch(workPath, () => {
   loadRating()
 })
 
+// 沉浸式阅读：向主布局上报「阅读界面激活」，配合设置收起侧栏/顶部栏。
+// keep-alive 缓存的路由模式下切走是 deactivated（组件不卸载），须及时归还
+// 界面，切回时 activated 重新计入
+let disengageReaderActive: ReturnType<typeof engageReaderActive> | null = null
+const engageActive = () => {
+  if (!disengageReaderActive) disengageReaderActive = engageReaderActive()
+}
+const disengageActive = () => {
+  disengageReaderActive?.()
+  disengageReaderActive = null
+}
 onMounted(() => {
   fetchData()
   loadRating()
+  engageActive()
   window.addEventListener('mousedown', handleMouseDown)
 })
+onActivated(engageActive)
+onDeactivated(disengageActive)
 onUnmounted(() => {
   stopAutoPlay()
+  disengageActive()
   window.removeEventListener('mousedown', handleMouseDown)
   if (settingsHideTimer) {
     clearTimeout(settingsHideTimer)

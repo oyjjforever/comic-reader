@@ -1,5 +1,5 @@
 <template>
-  <div class="layout-container">
+  <div class="layout-container" :class="{ 'layout-immersive': layoutImmersive }">
     <!-- 左侧导航栏 -->
     <div class="sidebar">
       <!-- Logo区域 -->
@@ -286,6 +286,7 @@ import {
 } from '@vicons/fluent'
 import { CloseOutlined, MinusOutlined } from '@vicons/antd'
 import { useSettingStore } from '@renderer/plugins/store'
+import { readerActive } from '@renderer/views/reader/reader-state'
 import jmttImg from '@renderer/assets/jmtt.jpg'
 import pixivImg from '@renderer/assets/pixiv.jpg'
 import twitterImg from '@renderer/assets/twitter.jpg'
@@ -314,6 +315,11 @@ const currentRoute = computed(() => route.name)
 
 // 界面主题（侧栏底部的切换按钮；App.vue 负责把值写到 <html data-theme>）
 const { isLight, toggleTheme } = useTheme()
+
+// 沉浸式阅读：设置开启且阅读界面激活时收起侧栏与顶部栏，阅读器铺满整个应用
+const layoutImmersive = computed(
+  () => (settingStore.setting.immersiveReading ?? false) && readerActive.value
+)
 
 // 主题切换：以切换按钮的圆心为圆心做圆形扩散过渡（视口坐标）
 function onToggleTheme(e: MouseEvent) {
@@ -710,6 +716,28 @@ onUnmounted(() => {
   // border-radius: 24px;
   overflow: hidden;
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.1);
+
+  /* 沉浸式阅读：收起侧栏与顶部栏，内容区铺满整个应用。必须瞬时生效不加
+     过渡——卡片打开动画要在收起后的几何上量飞行层矩形，过渡中的中间值
+     会量出错位的层（阅读界面本身有黑底，瞬时收起发生在动画起手帧，无感） */
+  &.layout-immersive {
+    .sidebar {
+      display: none;
+    }
+
+    .main-content-wrapper {
+      padding: 0;
+
+      .main-content-header {
+        display: none;
+      }
+
+      .main-content {
+        border-radius: 0;
+        mask: none;
+      }
+    }
+  }
 }
 
 // 侧栏配色走界面主题令牌（styles/theme.css）：深色=黑橙玻璃现状，浅色=淡紫灰
