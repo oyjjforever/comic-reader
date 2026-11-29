@@ -11,7 +11,7 @@
             <n-button
               size="tiny"
               quaternary
-              :disabled="!queue.tasks.length"
+              :disabled="!tabTasks.length"
               @click="toggleSelectAll"
             >
               {{ allSelected ? '取消全选' : '全选' }}
@@ -21,15 +21,29 @@
                 <n-icon size="16"><EllipsisVerticalOutline /></n-icon>
               </n-button>
             </n-dropdown>
-            <n-button size="tiny" quaternary @click="onClearFinished">清除已完成</n-button>
           </div>
         </div>
       </template>
       <div class="task-list">
-        <div v-if="!queue.tasks.length" class="empty">暂无任务</div>
+        <!-- 分页：进行中 / 已完成 / 失败（已取消归入失败，与重试可用状态对齐） -->
+        <div class="tab-bar">
+          <div
+            v-for="d in TAB_DEFS"
+            :key="d.key"
+            class="tab-pill"
+            :class="{ active: activeTab === d.key }"
+            @click="activeTab = d.key"
+          >
+            <span>{{ d.label }}</span>
+            <span class="cnt">{{ tabCount(d.key) }}</span>
+          </div>
+        </div>
+        <div v-if="!tabTasks.length" class="empty">
+          {{ activeTab === 'active' ? '没有进行中的任务' : activeTab === 'done' ? '没有已完成的任务' : '没有失败的任务' }}
+        </div>
         <div v-else class="download-virtual-grid-host">
           <VirtualGrid
-            :items="queue.tasks"
+            :items="tabTasks"
             :item-width="322"
             :item-height="84"
             :gap="10"
@@ -294,41 +308,52 @@ function onRetry(t: any) {
 function onDelete(t: any) {
   queue.deleteTask(t.id)
 }
-function onClearFinished() {
-  queue.clearCompletedTask()
-}
 function onOpenLocalFile(path) {
   window.systemInterface.openExplorer(path)
 }
 
 // ===== 多选（点击卡片切换选中，Shift 点击范围选择）=====
 const selectedIds = ref(new Set<string>())
-// Shift 范围选择的锚点（最近一次单选的任务下标）
+// Shift 范围选择的锚点（最近一次单选的任务下标，基于当前分页列表）
 const anchorIndex = ref(-1)
 
+// ===== 分页：进行中 / 已完成 / 失败 =====
+type QueueTab = 'active' | 'done' | 'fail'
+const TAB_DEFS: { key: QueueTab; label: string; match: (t: any) => boolean }[] = [
+  { key: 'active', label: '进行中', match: (t) => ['pending', 'running', 'paused'].includes(t.status) },
+  { key: 'done', label: '已完成', match: (t) => ['success', 'existed'].includes(t.status) },
+  { key: 'fail', label: '失败', match: (t) => ['error', 'canceled'].includes(t.status) }
+]
+const activeTab = ref<QueueTab>('active')
+const tabTasks = computed(() =>
+  queue.tasks.filter(TAB_DEFS.find((d) => d.key === activeTab.value)!.match)
+)
+const tabCount = (key: QueueTab) =>
+  queue.tasks.filter(TAB_DEFS.find((d) => d.key === key)!.match).length
+
 const allSelected = computed(
-  () => queue.tasks.length > 0 && queue.tasks.every((t: any) => selectedIds.value.has(t.id))
+  () => tabTasks.value.length > 0 && tabTasks.value.every((t: any) => selectedIds.value.has(t.id))
 )
 const selectedCount = computed(() => selectedIds.value.size)
 const isSelected = (t: any) => selectedIds.value.has(t.id)
 
-// 任务列表变化（批量删除/清除已完成/任务完成置顶重排）后修剪选择集与锚点
+// 任务列表变化（批量删除/任务完成置顶重排/跨分页迁移）后修剪选择集与锚点
 watch(
   () => queue.tasks.map((t: any) => t.id).join('\u0000'),
   () => {
     const live = new Set(queue.tasks.map((t: any) => t.id))
     const pruned = new Set([...selectedIds.value].filter((id) => live.has(id)))
     if (pruned.size !== selectedIds.value.size) selectedIds.value = pruned
-    if (anchorIndex.value >= queue.tasks.length) anchorIndex.value = -1
+    if (anchorIndex.value >= tabTasks.value.length) anchorIndex.value = -1
   }
 )
 
 function onTicketClick(t: any, index: number, e: MouseEvent) {
   const next = new Set(selectedIds.value)
   if (e.shiftKey && anchorIndex.value >= 0 && index >= 0) {
-    // Shift：从锚点到当前任务的范围全选（锚点保持，可继续扩展/换向）
+    // Shift：从锚点到当前任务的范围全选（锚点保持，可继续扩展/换向；范围在当前分页内）
     const [from, to] = index >= anchorIndex.value ? [anchorIndex.value, index] : [index, anchorIndex.value]
-    for (let i = from; i <= to; i++) next.add(queue.tasks[i].id)
+    for (let i = from; i <= to; i++) next.add(tabTasks.value[i].id)
   } else {
     next.has(t.id) ? next.delete(t.id) : next.add(t.id)
     anchorIndex.value = index
@@ -336,10 +361,13 @@ function onTicketClick(t: any, index: number, e: MouseEvent) {
   selectedIds.value = next
 }
 
+// 全选作用于当前分页（跨分页的选中保留，便于分类批量处理）
 function toggleSelectAll() {
-  selectedIds.value = allSelected.value
-    ? new Set()
-    : new Set(queue.tasks.map((t: any) => t.id))
+  const ids = tabTasks.value.map((t: any) => t.id)
+  const next = new Set(selectedIds.value)
+  if (ids.length && ids.every((id) => next.has(id))) ids.forEach((id) => next.delete(id))
+  else ids.forEach((id) => next.add(id))
+  selectedIds.value = next
 }
 
 // ===== 批量操作（⋮ 下拉）：只作用于选中集中状态匹配的任务 =====
@@ -353,10 +381,10 @@ const batchMenuOptions = computed(() => {
   const retryN = eligibleCount((t) => ['error', 'canceled'].includes(t.status))
   const deleteN = selectedCount.value
   return [
-    { label: `批量开始${suffix(startN)}`, key: 'start', disabled: startN === 0 },
-    { label: `批量暂停${suffix(pauseN)}`, key: 'pause', disabled: pauseN === 0 },
-    { label: `批量重试${suffix(retryN)}`, key: 'retry', disabled: retryN === 0 },
-    { label: `批量删除${suffix(deleteN)}`, key: 'delete', disabled: deleteN === 0 }
+    { label: `开始${suffix(startN)}`, key: 'start', disabled: startN === 0 },
+    { label: `暂停${suffix(pauseN)}`, key: 'pause', disabled: pauseN === 0 },
+    { label: `重试${suffix(retryN)}`, key: 'retry', disabled: retryN === 0 },
+    { label: `删除${suffix(deleteN)}`, key: 'delete', disabled: deleteN === 0 }
   ]
 })
 
@@ -463,6 +491,51 @@ function onBatchSelect(key: string) {
   flex-direction: column;
   height: 100%;
   overflow: hidden;
+}
+
+// 分页条：玻璃底上的胶囊分页，激活琥珀（与选中态同语言）
+.tab-bar {
+  display: flex;
+  gap: 6px;
+  padding: 6px 2px 8px;
+}
+.tab-pill {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #5c5668;
+  background: rgba(74, 70, 86, 0.08);
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  transition:
+    background 0.18s,
+    color 0.18s,
+    box-shadow 0.18s;
+
+  .cnt {
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    color: #7d7789;
+  }
+
+  &:hover {
+    background: rgba(74, 70, 86, 0.14);
+  }
+
+  &.active {
+    color: #8a5300;
+    background: rgba(255, 146, 5, 0.16);
+    box-shadow: inset 0 0 0 1px rgba(255, 146, 5, 0.45);
+
+    .cnt {
+      color: #8a5300;
+    }
+  }
 }
 .empty {
   color: #7d7789;
