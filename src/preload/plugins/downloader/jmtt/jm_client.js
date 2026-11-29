@@ -13,14 +13,16 @@ try {
   sharp = require(path.join(process.resourcesPath, 'node_modules', 'sharp'))
 }
 const IMAGE_DOMAIN = 'cdn-msp2.jmapiproxy2.cc'
-let API_DOMAIN = 'www.cdnhth.cc'
 const API_DOMAIN_POOL = [
+  // 生态长期可用的 API 主域 + 历史镜像，全部由 jm_request 逐个轮换探测
+  'www.jmapinodeudue.xyz',
+  'www.cdn-mspjmapiproxy.xyz',
   'www.cdnzack.cc',
   'www.cdnhth.cc',
   'www.cdnhth.net',
-  'www.cdnbea.net',
-  'www.cdn-mspjmapiproxy.xyz'
+  'www.cdnbea.net'
 ]
+let API_DOMAIN = API_DOMAIN_POOL[0]
 const APP_TOKEN_SECRET = '18comicAPP'
 const APP_TOKEN_SECRET_2 = '18comicAPPContent'
 const APP_DATA_SECRET = '185Hcomic3PAPP7R'
@@ -190,9 +192,12 @@ class JmClient {
 
         // 如果请求成功，直接返回
         if (resp.status === 200) {
-          // 200 但返回 HTML（域名被停放/劫持，如 lander 跳转页），视为域名失效
-          const bodyText = typeof resp.data === 'string' ? resp.data.trim() : ''
-          if (bodyText && /^<!DOCTYPE\s+html/i.test(bodyText)) {
+          // 200 但返回 HTML（域名被停放/劫持）视为域名失效。停放页常以
+          // HTML 注释开头（如 `<!-- 350792303895 --><!DOCTYPE html>`），
+          // 不能只认 ^<!DOCTYPE——按去 BOM/空白后首个字符是否为 `<` 判定
+          const bodyText =
+            typeof resp.data === 'string' ? resp.data.replace(/^\uFEFF/, '').trim() : ''
+          if (bodyText && bodyText.startsWith('<')) {
             lastError = new Error(`域名 ${API_DOMAIN} 返回异常页面(疑似被停放)`)
             console.log(lastError.message)
           } else {
@@ -215,8 +220,14 @@ class JmClient {
       }
     }
 
-    // 所有域名都尝试失败，抛出最后一个错误
-    throw lastError || new Error('所有域名都尝试失败')
+    // 所有域名都尝试失败：给出可读的汇总（附最后一个错误作线索）
+    const err = new Error(
+      `全部 ${API_DOMAIN_POOL.length} 个 API 域名均不可用（${
+        lastError?.message || '未知错误'
+      }），请检查网络/代理或更新域名池`
+    )
+    err.cause = lastError
+    throw err
   }
 
   jm_get(path, query, ts) {
@@ -241,7 +252,9 @@ class JmClient {
     try {
       jmResp = JSON.parse(body)
     } catch (_) {
-      throw new Error(`${errPrefix}，将body解析为JmResp失败: ${body}`)
+      // 截断嵌入：异常 body 可能是整页 HTML（域名停放页等），全量拼进错误信息不可读
+      const brief = body.length > 160 ? `${body.slice(0, 160)}…` : body
+      throw new Error(`${errPrefix}，将body解析为JmResp失败: ${brief}`)
     }
     if (jmResp.code !== 200) {
       throw new Error(`${errPrefix}，预料之外的code: ${JSON.stringify(jmResp)}`)
