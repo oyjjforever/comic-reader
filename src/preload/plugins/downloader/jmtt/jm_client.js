@@ -14,12 +14,15 @@ try {
 }
 const IMAGE_DOMAIN = 'cdn-msp2.jmapiproxy2.cc'
 const API_DOMAIN_POOL = [
-  // 生态长期可用的 API 主域 + 历史镜像，全部由 jm_request 逐个轮换探测
+  // 生态长期可用的 API 主域 + 历史镜像，全部由 jm_request 逐个轮换探测。
+  // cdnhth.cc/.net 与 cdnbea 已确认域名售卖停放（2026-11-29 用户日志），移除
+  'www.cdnhth.net',
+  'www.cdnhth.cc',
+  'www.18comic.win',
+  'www.18comic2.one',
   'www.jmapinodeudue.xyz',
   'www.cdn-mspjmapiproxy.xyz',
   'www.cdnzack.cc',
-  'www.cdnhth.cc',
-  'www.cdnhth.net',
   'www.cdnbea.net'
 ]
 let API_DOMAIN = API_DOMAIN_POOL[0]
@@ -198,10 +201,12 @@ class JmClient {
         if (resp.status === 200) {
           // 200 但返回 HTML（域名被停放/劫持）视为域名失效。停放页常以
           // HTML 注释开头（如 `<!-- 350792303895 --><!DOCTYPE html>`），
-          // 不能只认 ^<!DOCTYPE——按去 BOM/空白后首个字符是否为 `<` 判定
+          // 不能只认 ^<!DOCTYPE——按去 BOM/空白后首个字符是否为 `<` 判定。
+          // 例外：GetScrambleId（/chapter_view_template）本来就是 HTML 页
+          // （从页面里正则提取 scramble_id），对它 HTML 是合法响应，不判失效
           const bodyText =
             typeof resp.data === 'string' ? resp.data.replace(/^\uFEFF/, '').trim() : ''
-          if (bodyText && bodyText.startsWith('<')) {
+          if (bodyText && bodyText.startsWith('<') && path !== ApiPath.GetScrambleId) {
             lastError = new Error(`域名 ${API_DOMAIN} 返回异常页面(疑似被停放)`)
             console.log(lastError.message)
           } else {
