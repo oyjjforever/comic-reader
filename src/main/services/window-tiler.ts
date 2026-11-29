@@ -3,6 +3,8 @@ import type { Display, Rectangle } from 'electron'
 
 /**
  * 多开窗口宫格平铺（按屏独立）：
+ * - 单窗不宫格：铺满工作区没有意义（≈最大化），触发键对单窗屏为空操作；
+ *   宫格中的屏只剩一窗时（关闭/移走）还原原位、宫格解散
  * - 触发时所有屏同时各自宫格：每块屏只排自己屏上的窗口，互不影响；
  *   每块屏各自维护平铺/还原状态
  * - 横屏：列数 = ceil(sqrt(n))；竖屏：竖排优先，每列最多 3 行（列数 = ceil(n/3)），
@@ -191,6 +193,13 @@ function isDeviated(state: DisplayTileState, wins: BrowserWindow[]): boolean {
 function tileDisplay(display: Display): GridTileResult {
   const wins = windowsOnDisplay(display.id)
   if (wins.length === 0) return { tiled: false, windowCount: 0 }
+  // 单窗宫格无意义（铺满工作区≈最大化）：不进入宫格；该屏已在宫格态
+  // （如关掉一窗后只剩一窗）则还原原位，宫格自然解散
+  if (wins.length < 2) {
+    const state = displayStates.get(display.id)
+    if (state?.tiled) restoreDisplay(display)
+    return { tiled: false, windowCount: wins.length }
+  }
 
   const state = stateFor(display.id)
   // 快照仅在首次进入宫格时记录，宫格中的重排/自动重排不覆盖，
