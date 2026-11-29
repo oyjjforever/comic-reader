@@ -117,7 +117,10 @@ function buildImgAxios(config) {
 }
 
 // 简单重试封装：最多 totalMs 时间窗口内每秒重试一次（或固定重试次数）
-async function withRetry(fn, { maxRetries = 3, delayMs = 3000 } = {}) {
+// 指数退避重试（对齐参考项目 reqwest_retry 的 ExponentialBackoff+Jitter，
+// 单域总预算 ~5s）：500ms→1s→2s 逐次翻倍，附随机抖动避免齐步重试；
+// 域名级故障交给上层池轮换，不在单域上耗太久
+async function withRetry(fn, { maxRetries = 3, baseDelayMs = 500, maxDelayMs = 2000 } = {}) {
   let lastErr
   for (let i = 0; i <= maxRetries; i++) {
     try {
@@ -127,7 +130,8 @@ async function withRetry(fn, { maxRetries = 3, delayMs = 3000 } = {}) {
     } catch (e) {
       lastErr = e
       if (i === maxRetries) break
-      await new Promise((r) => setTimeout(r, delayMs))
+      const delay = Math.min(baseDelayMs * Math.pow(2, i), maxDelayMs)
+      await new Promise((r) => setTimeout(r, delay + Math.floor(Math.random() * 300)))
     }
   }
   throw lastErr
