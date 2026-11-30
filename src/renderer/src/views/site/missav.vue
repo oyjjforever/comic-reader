@@ -266,19 +266,6 @@
             <n-empty :description="onlinePlayer.error" />
           </div>
         </div>
-
-        <!-- 缩略图抽屉：复用阅读器的 thumbnail-panel（拉手/单列/全屏三态交互一致），
-             数据源是当前演员已加载的作品列表，点击缩略图切换播放 -->
-        <thumbnail-panel
-          :items="panelVideoItems"
-          :resolve="resolveVideoThumb"
-          :current-keys="onlinePlayer.currentKey ? [onlinePlayer.currentKey] : []"
-          :title="currentActress?.name || '作品列表'"
-          :reset-key="currentSlug || undefined"
-          empty-text="该演员下暂无作品"
-          thumb-ratio="16 / 9"
-          @jump="onPanelVideoJump"
-        />
       </div>
     </template>
   </div>
@@ -299,8 +286,6 @@ import { CloudDownload, PlayCircle } from '@vicons/ionicons5'
 import Hls from 'hls.js'
 import ResponsiveVirtualGrid from '@renderer/components/responsive-virtual-grid.vue'
 import BtLinksDialog from '@renderer/components/bt-links-dialog.vue'
-import ThumbnailPanel from '@renderer/components/thumbnail-panel.vue'
-import type { ThumbPanelItem } from '@renderer/components/thumbnail-panel.vue'
 import ReaderView from '@renderer/views/reader/index.vue'
 import { immersiveCover } from '@renderer/views/reader/reader-state'
 import { useSettingStore } from '@renderer/plugins/store'
@@ -720,9 +705,7 @@ const onlinePlayer = reactive({
   title: '',
   url: '',
   sources: [] as Array<{ key: string; url: string; label: string }>,
-  currentIndex: 0,
-  /** 正在播放的作品（videos 列表项的 url，作缩略图面板高亮 key） */
-  currentKey: ''
+  currentIndex: 0
 })
 
 function destroyHls() {
@@ -744,7 +727,6 @@ async function playOnline(item: VideoItem) {
   onlinePlayer.title = item.title || item.dvdId || '在线播放'
   onlinePlayer.sources = []
   onlinePlayer.currentIndex = 0
-  onlinePlayer.currentKey = item.url
   onlinePlayer.show = true
   try {
     const info = await window.missav.getVideoInfo(item.url)
@@ -832,31 +814,6 @@ function onOnlineVideoError() {
   if (!onlinePlayer.error) onlinePlayer.error = '视频播放出错'
 }
 
-// ===== 播放页缩略图面板：当前演员已加载的作品列表 → 外部条目 =====
-// key = 作品页 url（列表去重键同 virtual-grid 的 key-field）；封面直读远程
-// coverUrl（面板内 img 自带 referrerpolicy="no-referrer"，与列表卡片一致）
-const panelVideoItems = computed<ThumbPanelItem[]>(() =>
-  videos.value.map((item) => ({
-    key: item.url,
-    name: item.title,
-    ext: '.mp4',
-    isVideo: true,
-    stamp: item.dvdId || undefined,
-    caption: item.title
-  }))
-)
-
-const resolveVideoThumb = (panelItem: ThumbPanelItem) => {
-  const item = videos.value.find((v) => v.url === panelItem.key)
-  return Promise.resolve(item?.coverUrl || '')
-}
-
-/** 点击缩略图：切换播放该作品（复用列表卡片的播放入口，含清晰度解析） */
-function onPanelVideoJump(key: string) {
-  const item = videos.value.find((v) => v.url === key)
-  if (item && item.url !== onlinePlayer.currentKey) playOnline(item)
-}
-
 async function switchSource(index: number) {
   if (index === onlinePlayer.currentIndex) return
   const source = onlinePlayer.sources[index]
@@ -892,7 +849,6 @@ function closeOnlinePlayer() {
   onlinePlayer.title = ''
   onlinePlayer.sources = []
   onlinePlayer.currentIndex = 0
-  onlinePlayer.currentKey = ''
 }
 
 onUnmounted(() => {
