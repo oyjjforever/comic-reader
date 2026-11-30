@@ -71,4 +71,6 @@ export type setting = {
     dontRemind?: boolean
     // 多开窗口自动宫格平铺（新开/关闭窗口后自动重新平分屏幕）
     autoTileWindows?: boolean
+    // 阅读器视频自动连播：播完当前视频自动播放下一个（关闭时单个视频循环播放）
+    videoAutoNext?: boolean
 }

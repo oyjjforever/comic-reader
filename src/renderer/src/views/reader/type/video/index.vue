@@ -63,12 +63,6 @@
             {{ translateEnabled ? '翻译开' : '翻译关' }}
           </n-button>
 
-          <!-- 自动连播开关：开启后播完当前视频自动播放下一个（循环播放随之关闭） -->
-          <div class="auto-next-toggle" title="播完当前视频自动播放下一个；关闭时单个视频循环播放">
-            <span>连播</span>
-            <n-switch size="small" :value="autoNext" @update:value="setAutoNext" />
-          </div>
-
           <!-- 设置按钮 -->
           <n-popover trigger="hover" placement="top">
             <template #trigger>
@@ -285,12 +279,9 @@ const router = useRouter()
 const route = useRoute()
 const settingStore = useSettingStore()
 
-// ===== 自动连播：开关持久化到设置库（与阅读器阅读设置同机制），
+// ===== 自动连播：开关在 设置→阅读设置（videoAutoNext），这里只读；
 // 开启时去掉 video 的 loop（否则 ended 永远不触发），播完通知根组件翻页 =====
 const autoNext = computed(() => settingStore.setting.videoAutoNext ?? false)
-function setAutoNext(value: boolean) {
-  settingStore.setSetting({ ...settingStore.setting, videoAutoNext: value })
-}
 function onVideoEnded() {
   if (autoNext.value) emit('ended-next')
 }
@@ -925,17 +916,6 @@ onUnmounted(async () => {
     transition:
       opacity 0.3s ease,
       transform 0.3s ease;
-
-    /* 连播开关：文字 + 小号 switch，随控制组悬浮显隐 */
-    .auto-next-toggle {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      font-size: 12px;
-      color: #ddd;
-      white-space: nowrap;
-      padding: 0 2px;
-    }
 
     &.controls-hidden {
       opacity: 0;

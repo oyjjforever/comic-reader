@@ -47,6 +47,13 @@
         <template #suffix>秒</template>
       </n-input-number>
     </n-form-item>
+
+    <n-form-item path="videoAutoNext" label="视频自动连播">
+      <n-switch
+        :value="modelValue.videoAutoNext ?? false"
+        @update:value="(value) => updateSetting('videoAutoNext', value)"
+      />
+    </n-form-item>
   </n-form>
 </template>
 
