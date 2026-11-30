@@ -239,6 +239,10 @@
             onlinePlayer.title
           }}</span>
           <div class="online-player__bar-right">
+            <div class="online-player__auto-next" title="播完当前作品自动播放列表中的下一个">
+              <span>连播</span>
+              <n-switch size="small" :value="autoNext" @update:value="setAutoNext" />
+            </div>
             <div v-if="onlinePlayer.sources.length > 1" class="online-player__quality">
               <n-button
                 v-for="(s, i) in onlinePlayer.sources"
@@ -261,6 +265,7 @@
             controls
             autoplay
             @error="onOnlineVideoError"
+            @ended="onOnlineVideoEnded"
           />
           <div v-if="onlinePlayer.error" class="online-player__error">
             <n-empty :description="onlinePlayer.error" />
@@ -832,6 +837,30 @@ function onOnlineVideoError() {
   if (!onlinePlayer.error) onlinePlayer.error = '视频播放出错'
 }
 
+// ===== 自动连播：开关持久化到设置（与阅读器设置同库同机制），播完取列表下一项 =====
+const autoNext = computed(() => settingStore.setting.videoAutoNext ?? false)
+function setAutoNext(value: boolean) {
+  settingStore.setSetting({ ...settingStore.setting, videoAutoNext: value })
+}
+
+async function onOnlineVideoEnded() {
+  if (!autoNext.value) return
+  const idx = videos.value.findIndex((v) => v.url === onlinePlayer.currentKey)
+  if (idx < 0) return
+  let next = videos.value[idx + 1]
+  // 已播到已加载列表末尾：列表还有下一页时先补载再取下一项
+  if (!next && hasMore.value && !videoLoading.value) {
+    page.value += 1
+    await loadVideos()
+    next = videos.value[idx + 1]
+  }
+  if (next) {
+    playOnline(next)
+  } else {
+    message.info('已播完列表中的全部作品')
+  }
+}
+
 // ===== 播放页缩略图面板：当前演员已加载的作品列表 → 外部条目 =====
 // key = 作品页 url（列表去重键同 virtual-grid 的 key-field）；封面直读远程
 // coverUrl（面板内 img 自带 referrerpolicy="no-referrer"，与列表卡片一致）
@@ -1360,6 +1389,16 @@ onMounted(async () => {
   &__quality {
     display: flex;
     gap: 4px;
+  }
+
+  /* 连播开关：文字 + 小号 switch，与顶栏黑底协调 */
+  &__auto-next {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: #ddd;
+    white-space: nowrap;
   }
 
   &__title {

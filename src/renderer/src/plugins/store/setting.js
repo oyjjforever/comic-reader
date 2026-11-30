@@ -33,7 +33,8 @@ export const defaultSetting = {
   immersiveMode: 'off', // 沉浸式阅读：'off' 关闭 / 'on' 始终开启 / 'tile' 宫格平铺时自动开启（进入阅读界面时铺满整个应用）
   closeToTray: true, // 关闭时最小化到托盘（原 close-config.json，已合并入库）
   dontRemind: false, // 关闭时不再提醒（原 close-config.json，已合并入库）
-  autoTileWindows: false // 多开窗口自动宫格平铺（新开/关闭窗口后自动重新平分屏幕）
+  autoTileWindows: false, // 多开窗口自动宫格平铺（新开/关闭窗口后自动重新平分屏幕）
+  videoAutoNext: false // 在线视频播放页自动连播：播完当前作品自动播放列表中的下一个
 }
 
 export const useSettingStore = defineStore('setting', {
