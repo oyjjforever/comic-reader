@@ -337,14 +337,21 @@ const allSelected = computed(
 const selectedCount = computed(() => selectedIds.value.size)
 const isSelected = (t: any) => selectedIds.value.has(t.id)
 
-// 任务列表变化（批量删除/任务完成置顶重排/跨分页迁移）后修剪选择集与锚点
+// 选择只针对当前分页：监听当前分页列表的 id 序列（批量删除/任务完成迁入
+// 其他分页/切换 tab 都会变化），把选择集修剪为该列表的子集——任务跑完
+// 迁进"已完成"即取消选中；切 tab 时旧选中不在新列表，等效清空
 watch(
-  () => queue.tasks.map((t: any) => t.id).join('\u0000'),
+  () => tabTasks.value.map((t: any) => t.id).join('\u0000'),
   () => {
-    const live = new Set(queue.tasks.map((t: any) => t.id))
-    const pruned = new Set([...selectedIds.value].filter((id) => live.has(id)))
-    if (pruned.size !== selectedIds.value.size) selectedIds.value = pruned
-    if (anchorIndex.value >= tabTasks.value.length) anchorIndex.value = -1
+    const current = new Set(tabTasks.value.map((t: any) => t.id))
+    const pruned = new Set([...selectedIds.value].filter((id) => current.has(id)))
+    if (pruned.size !== selectedIds.value.size) {
+      selectedIds.value = pruned
+      // 有选中被修剪（切 tab / 任务迁出）：Shift 锚点随之失效，重置
+      anchorIndex.value = -1
+    } else if (anchorIndex.value >= tabTasks.value.length) {
+      anchorIndex.value = -1
+    }
   }
 )
 
@@ -361,7 +368,7 @@ function onTicketClick(t: any, index: number, e: MouseEvent) {
   selectedIds.value = next
 }
 
-// 全选作用于当前分页（跨分页的选中保留，便于分类批量处理）
+// 全选作用于当前分页（选择集只保留当前分页内的任务，切页/迁出即清）
 function toggleSelectAll() {
   const ids = tabTasks.value.map((t: any) => t.id)
   const next = new Set(selectedIds.value)
