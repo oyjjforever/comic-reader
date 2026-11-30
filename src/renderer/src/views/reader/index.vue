@@ -54,6 +54,7 @@
             :next-file="nextFileInPair"
             :list="page.list"
             @scroll-page="handleScrollPage"
+            @ended-next="handleVideoEndedNext"
           ></component>
         </div>
       </reader-controls>
@@ -309,6 +310,15 @@ const onSetDoublePage = (value: boolean) => {
 // 上下滚动模式：滚动位置反算的当前页
 const handleScrollPage = (index: number) => {
   jumpToPage(index)
+}
+// 视频自动连播：播完翻到下一个视频；已是最后一个时不自动跨篇
+// （进下一篇保持手动翻页的双触发确认语义），仅提示
+const handleVideoEndedNext = () => {
+  if (page.index < page.total - 1) {
+    nextPage()
+  } else {
+    message.info('已播完本作品最后一个视频')
+  }
 }
 const isAutoPlaying = ref(false)
 // 缩放倍率：与图片阅读器共享（Ctrl+滚轮调整）
