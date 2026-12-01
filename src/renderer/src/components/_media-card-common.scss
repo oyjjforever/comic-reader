@@ -129,7 +129,7 @@
 .comic-title {
   font-size: 1.2rem;
   font-weight: 700;
-  line-height: 1.1;
+  line-height: 1.2;
   text-transform: uppercase;
   margin: 0;
   color: #f4e9d0;
@@ -141,10 +141,12 @@
     0 1px 0 rgba(0, 0, 0, 0.9),
     0 2px 3px rgba(0, 0, 0, 0.7),
     0 0 12px rgba(201, 169, 107, 0.35);
+  /* 最多两行，超长省略（日文长标题无空格也能断行） */
   display: -webkit-box;
-  -webkit-line-clamp: none;
-  white-space: nowrap;
+  -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
+  white-space: normal;
+  word-break: break-word;
   overflow: hidden;
 }
 
