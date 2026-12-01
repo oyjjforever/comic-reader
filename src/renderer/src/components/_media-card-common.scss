@@ -141,12 +141,11 @@
     0 1px 0 rgba(0, 0, 0, 0.9),
     0 2px 3px rgba(0, 0, 0, 0.7),
     0 0 12px rgba(201, 169, 107, 0.35);
-  /* 最多两行，超长省略（日文长标题无空格也能断行） */
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
+  /* 最多两行，超出直接截断（不要省略号：line-clamp 自带 …，改用两行高度裁切） */
+  display: block;
   white-space: normal;
-  word-break: break-word;
+  word-break: break-all;
+  max-height: 2.4em;
   overflow: hidden;
 }
 
