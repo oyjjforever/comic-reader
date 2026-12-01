@@ -369,6 +369,60 @@ watch(workPath, () => {
   loadRating()
 })
 
+// ===== 阅读统计埋点：打开建会话，可见性心跳累计时长，翻页计数，关闭落盘 =====
+// 时长口径：仅 document.visibilityState === 'visible' 时每 30s 计一次
+// （最小化/被完全遮挡不计）；心跳顺带把累计值写库，崩溃最多丢一个周期。
+// 统计只打日志不抛错，绝不影响阅读流程。上/下一篇时 :key 变化触发重建，
+// 旧会话随 onUnmounted 结束、新会话随 onMounted 开始，无需另处理。
+const STAT_HEARTBEAT_MS = 30_000
+const statSession = {
+  id: null as number | null,
+  activeSeconds: 0,
+  pagesRead: 0,
+  timer: null as ReturnType<typeof setInterval> | null
+}
+// 作品名：路径末段（文件与文件夹通用），冗余进统计表防移动/改名后图表失效
+const statTitle = computed(() => {
+  const p = workPath.value.replace(/[\\/]+$/, '')
+  const idx = Math.max(p.lastIndexOf('\\'), p.lastIndexOf('/'))
+  return idx > 0 ? p.slice(idx + 1) : p
+})
+const statModule = computed(() => props.module || (route.query.module as string) || 'book')
+
+const startStatSession = async () => {
+  if (!workPath.value) return
+  try {
+    statSession.id = await window.readingSession.startSession({
+      module: statModule.value,
+      fullPath: workPath.value,
+      title: statTitle.value
+    })
+  } catch (e) {
+    console.warn('阅读统计：开启会话失败', e)
+  }
+  statSession.timer = setInterval(() => {
+    if (statSession.id == null) return
+    if (document.visibilityState !== 'visible') return
+    statSession.activeSeconds += STAT_HEARTBEAT_MS / 1000
+    void window.readingSession.heartbeat(
+      statSession.id,
+      statSession.activeSeconds,
+      statSession.pagesRead
+    )
+  }, STAT_HEARTBEAT_MS)
+}
+const endStatSession = () => {
+  if (statSession.timer) {
+    clearInterval(statSession.timer)
+    statSession.timer = null
+  }
+  if (statSession.id != null) {
+    const { id, activeSeconds, pagesRead } = statSession
+    statSession.id = null
+    void window.readingSession.endSession(id, activeSeconds, pagesRead)
+  }
+}
+
 // 沉浸式（盖住式）路由模式：无 props 路径 = 路由进入，阅读器 Teleport 到
 // body 钉在视口，盖住侧栏与顶部栏；overlay 模式（书架/missav 传入 props
 // 路径）由各自的 .reader-overlay 负责钉视口，这里不重复处理
@@ -377,10 +431,12 @@ const coverViewport = computed(() => immersiveCover.value && !props.folderPath &
 onMounted(() => {
   fetchData()
   loadRating()
+  startStatSession()
   window.addEventListener('mousedown', handleMouseDown)
 })
 onUnmounted(() => {
   stopAutoPlay()
+  endStatSession()
   window.removeEventListener('mousedown', handleMouseDown)
   if (settingsHideTimer) {
     clearTimeout(settingsHideTimer)
@@ -440,6 +496,8 @@ const jumpToPage = async (index: number) => {
   if (pagesPerView.value === 2) {
     index = Math.floor(index / 2) * 2
   }
+  // 所有翻页方式（按钮/滚动/缩略图/跳页/连播）都经过这里，页码实际变化才计数
+  if (page.index !== index) statSession.pagesRead++
   page.index = index
   currentFile.value = page.list[index]
 }

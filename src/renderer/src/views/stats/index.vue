@@ -1,0 +1,914 @@
+<template>
+  <div class="page-container">
+    <div class="content-container">
+      <!-- 标题行 -->
+      <div class="header-section">
+        <div class="title-wrap">
+          <h1 class="page-title">阅读统计</h1>
+          <span v-if="overview?.trackingSince" class="title-sub">
+            自 {{ fmtSince(overview.trackingSince) }} 起记录 · 时长仅计前台可见时间
+          </span>
+        </div>
+        <button class="refresh-btn" :class="{ spinning: loading }" title="刷新统计" @click="loadAll">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path
+              d="M12 4V1L8 5l4 4V6a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8z"
+            />
+          </svg>
+          刷新
+        </button>
+      </div>
+
+      <!-- 数字卡片行 -->
+      <div class="cards-row">
+        <div v-for="card in cards" :key="card.label" class="stat-card">
+          <div class="stat-card__label">{{ card.label }}</div>
+          <div class="stat-card__value">{{ card.value }}</div>
+          <div class="stat-card__note">{{ card.note }}</div>
+        </div>
+      </div>
+
+      <!-- 近30天每日时长 -->
+      <div class="panel">
+        <div class="panel-head">
+          <h2 class="panel-title">近 30 天每日阅读</h2>
+          <span v-if="dailyMax.seconds > 0" class="panel-hint">
+            最长一天 {{ fmtDuration(dailyMax.seconds) }} · 合计
+            {{ fmtDuration(daily.reduce((s, d) => s + d.seconds, 0)) }}
+          </span>
+        </div>
+        <div v-if="overview && overview.totalSessions === 0" class="empty-hint">
+          还没有阅读记录 —— 打开任意作品，阅读时长从今天开始积累
+        </div>
+        <div v-else class="bar-chart daily-chart">
+          <div
+            v-for="d in daily"
+            :key="d.date"
+            class="bar-col"
+            :title="`${d.date.slice(5)} · ${fmtDuration(d.seconds)}${d.works ? ` · ${d.works} 部作品` : ''}`"
+          >
+            <div
+              class="bar"
+              :class="{ faint: d.seconds === 0 }"
+              :style="{ height: barHeight(d.seconds, dailyMax.seconds) }"
+            ></div>
+            <span v-if="d.date.endsWith('-01') || d.date === today" class="bar-label">{{
+              d.date.slice(5)
+            }}</span>
+            <span v-else class="bar-label ghost">&nbsp;</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 时段分布 + 类型占比 -->
+      <div class="two-col">
+        <div class="panel">
+          <div class="panel-head">
+            <h2 class="panel-title">活跃时段</h2>
+            <span v-if="peakHour" class="panel-hint">最常在 {{ peakHour }} 点阅读</span>
+          </div>
+          <div class="bar-chart hour-chart">
+            <div
+              v-for="h in hourly"
+              :key="h.hour"
+              class="bar-col"
+              :title="`${h.hour}:00 – ${h.hour + 1}:00 · ${fmtDuration(h.seconds)}`"
+            >
+              <div
+                class="bar"
+                :class="{ faint: h.seconds === 0 }"
+                :style="{ height: barHeight(h.seconds, hourMax) }"
+              ></div>
+              <span v-if="h.hour % 3 === 0" class="bar-label">{{ h.hour }}</span>
+              <span v-else class="bar-label ghost">&nbsp;</span>
+            </div>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="panel-head">
+            <h2 class="panel-title">类型占比</h2>
+          </div>
+          <div v-if="modules.length === 0" class="empty-hint">暂无数据</div>
+          <div v-else class="donut-wrap">
+            <div class="donut" :style="donutStyle">
+              <div class="donut-hole">
+                <div class="donut-total">{{ fmtDuration(totalModuleSeconds, true) }}</div>
+                <div class="donut-sub">总时长</div>
+              </div>
+            </div>
+            <div class="legend">
+              <div v-for="m in modules" :key="m.module" class="legend-row">
+                <span class="legend-dot" :style="{ background: moduleColor(m.module, 'dot') }"></span>
+                <span class="legend-name">{{ moduleName(m.module) }}</span>
+                <span class="legend-val">
+                  {{ fmtDuration(m.seconds, true) }} ·
+                  {{ pct(m.seconds, totalModuleSeconds) }}%
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Top 作品榜 -->
+      <div class="panel">
+        <div class="panel-head">
+          <h2 class="panel-title">作品排行 Top {{ sortedWorks.length || 10 }}</h2>
+          <div class="seg">
+            <button
+              v-for="m in metricOptions"
+              :key="m.key"
+              class="seg-btn"
+              :class="{ active: topMetric === m.key }"
+              @click="topMetric = m.key"
+            >
+              {{ m.label }}
+            </button>
+          </div>
+        </div>
+        <div v-if="sortedWorks.length === 0" class="empty-hint">暂无数据</div>
+        <div v-else class="rank-list">
+          <div v-for="(w, i) in sortedWorks" :key="w.title + i" class="rank-row">
+            <span class="rank-no" :class="{ top3: i < 3 }">{{ i + 1 }}</span>
+            <span class="rank-title" :title="w.title">{{ w.title }}</span>
+            <span class="rank-module" :style="{ color: moduleColor(w.module, 'dot') }">{{
+              moduleName(w.module)
+            }}</span>
+            <div class="rank-bar-track">
+              <div
+                class="rank-bar"
+                :style="{
+                  width: `${(workValue(w) / (workMax || 1)) * 100}%`,
+                  background: moduleColor(w.module, 'gradient')
+                }"
+              ></div>
+            </div>
+            <span class="rank-val">{{ workValueText(w) }}</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 作品库概览（现有表即可出的统计） -->
+      <div class="panel">
+        <div class="panel-head">
+          <h2 class="panel-title">作品库概览</h2>
+          <span class="panel-hint">
+            收藏 {{ lib.favCount }} · 标签 {{ lib.tagCount }} · 评分 {{ lib.ratingCount }} 条 · 下载完成
+            {{ lib.downloadCount }} 部
+          </span>
+        </div>
+        <div class="library-grid">
+          <div class="library-col">
+            <h3 class="library-title">评分分布</h3>
+            <div v-if="lib.ratingCount === 0" class="empty-hint">还没有评过分的作品</div>
+            <div v-else class="bar-chart mini-chart">
+              <div
+                v-for="r in ratingHist"
+                :key="r.star"
+                class="bar-col"
+                :title="`${r.star} 星 · ${r.count} 部`"
+              >
+                <div
+                  class="bar alt"
+                  :class="{ faint: r.count === 0 }"
+                  :style="{ height: barHeight(r.count, ratingMax) }"
+                ></div>
+                <span class="bar-label">{{ r.star }}</span>
+              </div>
+            </div>
+          </div>
+          <div class="library-col">
+            <h3 class="library-title">近 12 个月下载完成</h3>
+            <div v-if="lib.downloadCount === 0" class="empty-hint">暂无下载记录</div>
+            <div v-else class="bar-chart mini-chart">
+              <div
+                v-for="m in monthlyDownloads"
+                :key="m.month"
+                class="bar-col"
+                :title="`${m.month} · ${m.count} 部`"
+              >
+                <div
+                  class="bar alt"
+                  :class="{ faint: m.count === 0 }"
+                  :style="{ height: barHeight(m.count, downloadMax) }"
+                ></div>
+                <span v-if="m.month.endsWith('-01')" class="bar-label">{{ m.month.slice(2) }}</span>
+                <span v-else class="bar-label ghost">&nbsp;</span>
+              </div>
+            </div>
+          </div>
+          <div class="library-col">
+            <h3 class="library-title">收藏标签 Top 8</h3>
+            <div v-if="lib.tagCount === 0" class="empty-hint">还没有给收藏打标签</div>
+            <div v-else class="tag-rank">
+              <div v-for="t in topTags" :key="t.label" class="tag-row">
+                <span class="tag-name" :title="t.label">{{ t.label }}</span>
+                <div class="rank-bar-track">
+                  <div
+                    class="rank-bar alt"
+                    :style="{ width: `${(t.count / (topTags[0]?.count || 1)) * 100}%` }"
+                  ></div>
+                </div>
+                <span class="tag-count">{{ t.count }}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script lang="ts" setup name="stats">
+import { ref, computed, onActivated } from 'vue'
+import type {
+  statsOverview,
+  statsDaily,
+  statsHourly,
+  statsWork,
+  statsModule
+} from '@/preload/plugins/readingSession'
+
+const pad = (n: number) => String(n).padStart(2, '0')
+// 本地日期串（页面激活当次固定，日趋势图给"今天"的柱子加日期标签用）
+const today = `${new Date().getFullYear()}-${pad(new Date().getMonth() + 1)}-${pad(new Date().getDate())}`
+
+const loading = ref(false)
+const overview = ref<statsOverview | null>(null)
+const daily = ref<statsDaily[]>([])
+const hourly = ref<statsHourly[]>([])
+const works = ref<statsWork[]>([])
+const modules = ref<statsModule[]>([])
+const topMetric = ref<'seconds' | 'sessions' | 'pages'>('seconds')
+
+// P0：现有表（favorites / tags / ratings / download_history）聚合出的库概览
+const lib = ref({
+  favCount: 0,
+  tagCount: 0,
+  ratingCount: 0,
+  downloadCount: 0
+})
+const ratingHist = ref<Array<{ star: string; count: number }>>([])
+const monthlyDownloads = ref<Array<{ month: string; count: number }>>([])
+const topTags = ref<Array<{ label: string; count: number }>>([])
+
+// ===== 格式化 =====
+/** 秒 → "3小时25分" / "45分钟" / "28秒"；compact 省去秒级零头 */
+function fmtDuration(seconds: number, compact = false): string {
+  const s = Math.round(seconds)
+  if (s < 60) return compact ? '0分钟' : `${s}秒`
+  const h = Math.floor(s / 3600)
+  const m = Math.floor((s % 3600) / 60)
+  if (h === 0) return `${m}分钟`
+  if (m === 0) return `${h}小时`
+  return `${h}小时${m}分`
+}
+function fmtNumber(n: number): string {
+  return n >= 10000 ? `${(n / 10000).toFixed(1)}万` : String(n)
+}
+function fmtSince(dateStr: string): string {
+  return `${Number(dateStr.slice(5, 7))}月${Number(dateStr.slice(8, 10))}日`
+}
+
+// ===== 卡片 =====
+const cards = computed(() => {
+  const o = overview.value
+  return [
+    {
+      label: '今日时长',
+      value: fmtDuration(o?.todaySeconds ?? 0),
+      note: o?.todaySeconds ? '今天已经读过了' : '今天还没开始'
+    },
+    {
+      label: '近 7 天',
+      value: fmtDuration(o?.last7DaysSeconds ?? 0, true),
+      note: `日均 ${fmtDuration(Math.round((o?.last7DaysSeconds ?? 0) / 7))}`
+    },
+    {
+      label: '累计时长',
+      value: fmtDuration(o?.totalSeconds ?? 0, true),
+      note: `共 ${fmtNumber(o?.totalSessions ?? 0)} 次打开`
+    },
+    {
+      label: '连续阅读',
+      value: `${o?.streakDays ?? 0} 天`,
+      note: (o?.streakDays ?? 0) > 0 ? '保持住！' : '今天读一部就能开始'
+    },
+    {
+      label: '读过作品',
+      value: fmtNumber(o?.totalWorks ?? 0),
+      note: `最长一次 ${fmtDuration(o?.longestSessionSeconds ?? 0, true)}`
+    },
+    {
+      label: '累计翻页',
+      value: fmtNumber(o?.totalPages ?? 0),
+      note: '含视频切换'
+    }
+  ]
+})
+
+// ===== 图表数据 =====
+const dailyMax = computed(() => ({
+  seconds: Math.max(1, ...daily.value.map((d) => d.seconds))
+}))
+const hourMax = computed(() => Math.max(1, ...hourly.value.map((h) => h.seconds)))
+const peakHour = computed(() => {
+  const max = hourly.value.reduce((a, b) => (b.seconds > a.seconds ? b : a), {
+    hour: 0,
+    seconds: 0
+  })
+  return max.seconds > 0 ? max.hour : null
+})
+const totalModuleSeconds = computed(() =>
+  modules.value.reduce((s, m) => s + m.seconds, 0)
+)
+
+/** 柱高（百分比），零值给 2px 桩表明"这天存在但没读" */
+function barHeight(value: number, max: number): string {
+  if (value <= 0) return '2px'
+  return `${Math.max(3, (value / max) * 100)}%`
+}
+
+// 模块配色：品牌橙打底，后续取调色板；gradient 供排行条用
+const PALETTE = ['#ff9205', '#8b5cf6', '#34d399', '#60a5fa', '#f87171', '#fbbf24']
+const MODULE_NAMES: Record<string, string> = { book: '漫画', video: '视频' }
+function moduleName(m: string): string {
+  return MODULE_NAMES[m] || m
+}
+function moduleColor(m: string, kind: 'dot' | 'gradient'): string {
+  const idx = modules.value.findIndex((x) => x.module === m)
+  const base = PALETTE[(idx >= 0 ? idx : 0) % PALETTE.length]
+  if (kind === 'gradient')
+    return `linear-gradient(90deg, ${base}, ${base}bb)`
+  return base
+}
+
+const donutStyle = computed(() => {
+  if (modules.value.length === 0) return {}
+  let acc = 0
+  const stops: string[] = []
+  const total = totalModuleSeconds.value || 1
+  modules.value.forEach((m) => {
+    const from = (acc / total) * 360
+    acc += m.seconds
+    const to = (acc / total) * 360
+    stops.push(`${moduleColor(m.module, 'dot')} ${from}deg ${to}deg`)
+  })
+  // 空时长兜底：全部为 0 时画纯灰环
+  if (totalModuleSeconds.value === 0) return { background: 'rgba(255,255,255,0.08)' }
+  return { background: `conic-gradient(${stops.join(',')})` }
+})
+function pct(part: number, total: number): string {
+  if (!total) return '0'
+  return ((part / total) * 100).toFixed(part / total >= 0.1 ? 0 : 1)
+}
+
+// ===== Top 作品榜（客户端切口径，不重查） =====
+const metricOptions = [
+  { key: 'seconds' as const, label: '按时长' },
+  { key: 'sessions' as const, label: '按次数' },
+  { key: 'pages' as const, label: '按翻页' }
+]
+const sortedWorks = computed(() => {
+  const list = [...works.value]
+  list.sort((a, b) => b[topMetric.value] - a[topMetric.value])
+  return list
+})
+const workMax = computed(() =>
+  Math.max(1, ...sortedWorks.value.map((w) => w[topMetric.value]))
+)
+function workValue(w: statsWork): number {
+  return w[topMetric.value]
+}
+function workValueText(w: statsWork): string {
+  if (topMetric.value === 'seconds') return fmtDuration(w.seconds, true)
+  return String(w[topMetric.value])
+}
+
+// ===== P0 库概览派生 =====
+const ratingMax = computed(() => Math.max(1, ...ratingHist.value.map((r) => r.count)))
+const downloadMax = computed(() => Math.max(1, ...monthlyDownloads.value.map((m) => m.count)))
+
+// ===== 加载 =====
+async function loadAll() {
+  loading.value = true
+  try {
+    const [o, d, h, w, m, favs, tagRows, ratingBook, ratingVideo, downloads] = await Promise.all([
+      window.readingSession.getStatsOverview(),
+      window.readingSession.getStatsDaily(30),
+      window.readingSession.getStatsHourly(),
+      window.readingSession.getStatsTopWorks(10),
+      window.readingSession.getStatsModules(),
+      window.favorite.getFavorites('id DESC', '').catch((): any[] => []),
+      window.tag.getTags().catch((): any[] => []),
+      window.rating.getAllRatings('book').catch((): Record<string, number> => ({})),
+      window.rating.getAllRatings('video').catch((): Record<string, number> => ({})),
+      window.downloadHistory.getDownloadHistory(1000000).catch((): any[] => [])
+    ])
+    overview.value = o
+    daily.value = d
+    hourly.value = h
+    works.value = w
+    modules.value = m
+
+    // ---- P0 聚合（数据量小，直接前端算，created_at 是 ISO/UTC 需转本地） ----
+    // 评分直方图（0.5 星步长）
+    const ratingCounts = new Map<number, number>()
+    for (const map of [ratingBook, ratingVideo]) {
+      for (const v of Object.values(map || {})) {
+        const key = Math.round(v * 2) / 2
+        ratingCounts.set(key, (ratingCounts.get(key) || 0) + 1)
+      }
+    }
+    const stars: Array<{ star: string; count: number }> = []
+    for (let s = 0.5; s <= 5; s += 0.5) stars.push({ star: String(s), count: ratingCounts.get(s) || 0 })
+    ratingHist.value = stars
+    lib.value.ratingCount = [...ratingCounts.values()].reduce((a, b) => a + b, 0)
+
+    // 近 12 个月下载量（按本地月份连续填充）
+    const monthKeys: string[] = []
+    const cursor = new Date()
+    cursor.setDate(1)
+    for (let i = 0; i < 12; i++) {
+      monthKeys.push(`${cursor.getFullYear()}-${pad(cursor.getMonth() + 1)}`)
+      cursor.setMonth(cursor.getMonth() - 1)
+    }
+    monthKeys.reverse()
+    const downloadByMonth = new Map<string, number>(monthKeys.map((k) => [k, 0]))
+    for (const row of downloads as any[]) {
+      if (!row?.created_at) continue
+      const key = (() => {
+        const d = new Date(row.created_at)
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`
+      })()
+      if (downloadByMonth.has(key)) downloadByMonth.set(key, (downloadByMonth.get(key) || 0) + 1)
+    }
+    monthlyDownloads.value = monthKeys.map((month) => ({ month, count: downloadByMonth.get(month) || 0 }))
+    lib.value.downloadCount = (downloads as any[]).length
+
+    // 收藏与标签
+    lib.value.favCount = (favs as any[]).length
+    const idToLabel = new Map<number, string>()
+    for (const t of tagRows as any[]) idToLabel.set(t.id, t.label)
+    lib.value.tagCount = (tagRows as any[]).length
+    const tagCounter = new Map<number, number>()
+    for (const f of favs as any[]) {
+      for (const id of String(f.tags || '')
+        .split(',')
+        .map((x) => x.trim())
+        .filter(Boolean)) {
+        const n = Number(id)
+        if (idToLabel.has(n)) tagCounter.set(n, (tagCounter.get(n) || 0) + 1)
+      }
+    }
+    topTags.value = [...tagCounter.entries()]
+      .map(([id, count]) => ({ label: idToLabel.get(id) || String(id), count }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 8)
+  } catch (e) {
+    console.error('加载阅读统计失败:', e)
+  } finally {
+    loading.value = false
+  }
+}
+
+// keep-alive 页面：每次激活（含首次挂载）刷新，SQL 毫秒级不心疼
+onActivated(loadAll)
+</script>
+
+<style scoped lang="scss">
+// 配色与画布令牌同特别关注页：画布走 --ui-canvas + 辉光 + 点阵，面板走毛玻璃
+.page-container {
+  height: 100%;
+  width: 100%;
+  background-color: var(--ui-canvas);
+  background-image:
+    radial-gradient(ellipse 85% 65% at 15% 8%, var(--ui-glow-a), transparent 60%),
+    radial-gradient(ellipse 75% 60% at 92% 96%, var(--ui-glow-b), transparent 62%),
+    radial-gradient(circle, var(--ui-dot) 1px, transparent 1.6px);
+  background-size:
+    100% 100%,
+    100% 100%,
+    26px 26px;
+  color: var(--ui-text);
+  padding: 10px;
+
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--ui-scroll);
+    border-radius: 8px;
+  }
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-track-piece,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+    border: none;
+  }
+}
+
+.content-container {
+  overflow: auto;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-right: 4px;
+}
+
+// ===== 标题行 =====
+.header-section {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-shrink: 0;
+}
+.title-wrap {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.page-title {
+  font-size: 24px;
+  font-weight: 700;
+  color: var(--ui-text-title);
+}
+.title-sub {
+  font-size: 12px;
+  color: var(--ui-text-2);
+}
+.refresh-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border: 1px solid rgba(var(--ui-overlay-rgb), 0.18);
+  border-radius: 999px;
+  background: rgba(var(--ui-overlay-rgb), 0.08);
+  color: var(--ui-text);
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.2s;
+
+  &:hover {
+    border-color: rgba(255, 146, 5, 0.55);
+    color: var(--ui-accent-text);
+  }
+  &.spinning svg {
+    animation: spin 0.9s linear infinite;
+  }
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+// ===== 数字卡片 =====
+.cards-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  flex-shrink: 0;
+}
+.stat-card {
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: rgba(var(--ui-panel-rgb), 0.75);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(var(--ui-overlay-rgb), 0.1);
+  box-shadow:
+    inset 0 1px 0 var(--ui-panel-top-light-soft),
+    var(--ui-panel-shadow);
+  position: relative;
+  overflow: hidden;
+
+  // 顶部一道品牌橙细条，呼应主题
+  &::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 16px;
+    right: 40%;
+    height: 2px;
+    background: linear-gradient(90deg, #ff9205, transparent);
+    border-radius: 2px;
+  }
+
+  &__label {
+    font-size: 12px;
+    color: var(--ui-text-2);
+  }
+  &__value {
+    font-size: 22px;
+    font-weight: 700;
+    color: var(--ui-text-strong);
+    margin: 4px 0 2px;
+    font-variant-numeric: tabular-nums;
+  }
+  &__note {
+    font-size: 11px;
+    color: var(--ui-text-3);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+// ===== 面板 =====
+.panel {
+  padding: 16px 18px;
+  border-radius: 16px;
+  background: rgba(var(--ui-panel-rgb), 0.75);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(var(--ui-overlay-rgb), 0.1);
+  box-shadow:
+    inset 0 1px 0 var(--ui-panel-top-light-soft),
+    var(--ui-panel-shadow);
+  flex-shrink: 0;
+}
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+.panel-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ui-text-title);
+}
+.panel-hint {
+  font-size: 12px;
+  color: var(--ui-text-2);
+}
+.empty-hint {
+  padding: 28px 0;
+  text-align: center;
+  font-size: 13px;
+  color: var(--ui-text-3);
+}
+
+.two-col {
+  display: grid;
+  grid-template-columns: 1.6fr 1fr;
+  gap: 10px;
+  @media (max-width: 1100px) {
+    grid-template-columns: 1fr;
+  }
+}
+
+// ===== 柱状图（纯 CSS，无图表库） =====
+.bar-chart {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 170px;
+
+  &.mini-chart {
+    height: 120px;
+  }
+}
+.bar-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  height: 100%;
+  justify-content: flex-end;
+}
+.bar {
+  width: 100%;
+  max-width: 26px;
+  min-height: 2px;
+  border-radius: 4px 4px 2px 2px;
+  background: linear-gradient(180deg, #ffb35c, #ff9205);
+  box-shadow: 0 0 10px rgba(255, 146, 5, 0.25);
+  transition: height 0.5s cubic-bezier(0.22, 1, 0.36, 1), filter 0.15s;
+
+  &:hover {
+    filter: brightness(1.25);
+  }
+  &.faint {
+    background: rgba(var(--ui-overlay-rgb), 0.12);
+    box-shadow: none;
+  }
+  &.alt {
+    // P0 图表用紫调与阅读类图表区分
+    background: linear-gradient(180deg, #a78bfa, #8b5cf6);
+    box-shadow: 0 0 10px rgba(139, 92, 246, 0.2);
+  }
+}
+.bar-label {
+  font-size: 10px;
+  color: var(--ui-text-3);
+  margin-top: 6px;
+  white-space: nowrap;
+  &.ghost {
+    visibility: hidden;
+  }
+}
+
+// ===== 环形图 =====
+.donut-wrap {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+.donut {
+  width: 130px;
+  height: 130px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.donut-hole {
+  width: 88px;
+  height: 88px;
+  border-radius: 50%;
+  background: rgba(var(--ui-panel-rgb), 0.95);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  box-shadow: inset 0 0 8px rgba(0, 0, 0, 0.25);
+}
+.donut-total {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ui-text-strong);
+}
+.donut-sub {
+  font-size: 10px;
+  color: var(--ui-text-3);
+  margin-top: 2px;
+}
+.legend {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 140px;
+  flex: 1;
+}
+.legend-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.legend-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+.legend-name {
+  color: var(--ui-text);
+}
+.legend-val {
+  margin-left: auto;
+  color: var(--ui-text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+// ===== 排行榜 =====
+.seg {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(var(--ui-overlay-rgb), 0.08);
+}
+.seg-btn {
+  padding: 4px 12px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ui-text-2);
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.2s;
+
+  &:hover {
+    color: var(--ui-text-strong);
+  }
+  &.active {
+    background: #ff9205;
+    color: #1c1a22;
+    font-weight: 600;
+  }
+}
+.rank-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.rank-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 26px;
+}
+.rank-no {
+  width: 20px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--ui-text-3);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+  &.top3 {
+    color: #ff9205;
+    font-weight: 700;
+  }
+}
+.rank-title {
+  width: 32%;
+  flex-shrink: 0;
+  font-size: 13px;
+  color: var(--ui-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rank-module {
+  font-size: 11px;
+  flex-shrink: 0;
+}
+.rank-bar-track {
+  flex: 1;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(var(--ui-overlay-rgb), 0.08);
+  overflow: hidden;
+  min-width: 60px;
+}
+.rank-bar {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+
+  &.alt {
+    background: linear-gradient(90deg, #a78bfa, #8b5cf6);
+  }
+}
+.rank-val {
+  width: 76px;
+  text-align: right;
+  font-size: 12px;
+  color: var(--ui-text-2);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+// ===== 库概览三栏 =====
+.library-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 18px;
+}
+.library-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ui-text);
+  margin-bottom: 10px;
+}
+.tag-rank {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.tag-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tag-name {
+  width: 34%;
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--ui-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tag-count {
+  width: 32px;
+  text-align: right;
+  font-size: 12px;
+  color: var(--ui-text-2);
+  font-variant-numeric: tabular-nums;
+}
+</style>

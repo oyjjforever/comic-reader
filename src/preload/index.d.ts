@@ -214,6 +214,32 @@ declare global {
       clearBrowseHistory: (module?: string) => Promise<boolean>
       cleanupOldHistory: (maxCount?: number) => Promise<void>
     }
+    readingSession: {
+      startSession: (params: { module: string; fullPath: string; title: string }) => Promise<number | null>
+      heartbeat: (id: number, activeSeconds: number, pagesRead: number) => Promise<void>
+      endSession: (id: number, activeSeconds: number, pagesRead: number) => Promise<void>
+      getStatsOverview: () => Promise<{
+        totalSeconds: number
+        totalSessions: number
+        totalWorks: number
+        totalPages: number
+        todaySeconds: number
+        last7DaysSeconds: number
+        last30DaysSeconds: number
+        longestSessionSeconds: number
+        streakDays: number
+        trackingSince: string | null
+      }>
+      getStatsDaily: (days: number) => Promise<Array<{ date: string; seconds: number; works: number }>>
+      getStatsHourly: () => Promise<Array<{ hour: number; seconds: number }>>
+      getStatsTopWorks: (
+        limit?: number,
+        metric?: 'seconds' | 'sessions' | 'pages'
+      ) => Promise<
+        Array<{ title: string; module: string; seconds: number; sessions: number; pages: number; lastDate: string }>
+      >
+      getStatsModules: () => Promise<Array<{ module: string; seconds: number; sessions: number; works: number }>>
+    }
     downloadHistory: {
       addDownloadHistory: (fullPath: string, module: string) => Promise<boolean>
       getDownloadHistory: (limit?: number, module?: string) => Promise<any[]>

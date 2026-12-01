@@ -18,6 +18,7 @@ import yfantasy from './plugins/downloader/yfantasy'
 import fourkhd from './plugins/downloader/4khd'
 import specialAttention from './plugins/special-attention'
 import browseHistory from './plugins/browseHistory'
+import readingSession from './plugins/readingSession'
 import downloadHistory from './plugins/downloadHistory'
 import databaseBackup from './plugins/databaseBackup'
 import subtitle from './plugins/subtitle'
@@ -110,6 +111,7 @@ if (process.contextIsolated) {
     contextBridge.exposeInMainWorld('weibo', weibo)
     contextBridge.exposeInMainWorld('specialAttention', specialAttention)
     contextBridge.exposeInMainWorld('browseHistory', browseHistory)
+    contextBridge.exposeInMainWorld('readingSession', readingSession)
     contextBridge.exposeInMainWorld('downloadHistory', downloadHistory)
     contextBridge.exposeInMainWorld('databaseBackup', databaseBackup)
     contextBridge.exposeInMainWorld('server', server)

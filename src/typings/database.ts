@@ -57,3 +57,17 @@ export type ratings = {
     created_at?: Date, // 创建时间
     updated_at?: Date, // 更新时间
 }
+
+export type readingSession = {
+    id?: number, // ID
+    module: string, // 模块类型，例如'book'或'video'
+    full_path: string, // 作品路径（文件夹或单文件）
+    title: string, // 作品名（路径末段，冗余存以防作品被移动/改名后图表失效）
+    started_at: string, // 会话开始时间（ISO）
+    ended_at?: string | null, // 会话结束时间（ISO）；空表示未正常关闭（崩溃/杀进程）
+    active_seconds: number, // 前台可见累计秒数（心跳累计，非墙钟时长）
+    pages_read: number, // 本次会话翻页/切换次数
+    local_date: string, // 开始时的本地日期 YYYY-MM-DD（聚合用本地口径）
+    local_hour: number, // 开始时的本地小时 0-23
+    ended_normally: number, // 是否正常关闭（1=是）
+}

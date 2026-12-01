@@ -47,6 +47,15 @@ export default [
                 }
             },
             {
+                path: '/stats',
+                name: "stats",
+                component: () => import('@renderer/views/stats/index.vue'),
+                meta: {
+                    title: "阅读统计",
+                    keepAlive: true
+                }
+            },
+            {
                 path: '/site',
                 name: "site",
                 children: [

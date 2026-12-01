@@ -157,6 +157,29 @@ const createTable = async () => {
             UNIQUE(fullPath, module)
         )
     `)
+
+    // 创建阅读会话表（统计埋点）：一次打开到关闭一行，append-only 不裁剪。
+    // 时长只认 active_seconds（前端可见性心跳累计），ended_at 仅标记正常关闭，
+    // 崩溃/杀进程留下的空 ended_at 行同样有效（心跳每 30s 已落盘，最多丢 30s）。
+    // local_date/local_hour 是插入时的本地日期与小时（started_at 为 ISO/UTC，
+    // 直接按它分组会把东八区的阅读算到前一天，故冗余存本地口径供聚合）。
+    db?.exec(`
+        CREATE TABLE IF NOT EXISTS reading_sessions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            module TEXT NOT NULL,
+            full_path TEXT NOT NULL,
+            title TEXT,
+            started_at TEXT NOT NULL,
+            ended_at TEXT,
+            active_seconds INTEGER NOT NULL DEFAULT 0,
+            pages_read INTEGER NOT NULL DEFAULT 0,
+            local_date TEXT NOT NULL,
+            local_hour INTEGER NOT NULL,
+            ended_normally INTEGER NOT NULL DEFAULT 0
+        )
+    `)
+    db?.exec(`CREATE INDEX IF NOT EXISTS idx_reading_sessions_date ON reading_sessions (local_date)`)
+    db?.exec(`CREATE INDEX IF NOT EXISTS idx_reading_sessions_path ON reading_sessions (full_path)`)
 }
 
 export default {

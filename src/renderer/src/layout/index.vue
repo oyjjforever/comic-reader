@@ -229,7 +229,7 @@
         <!-- 非 site 路由使用 router-view + keep-alive -->
         <router-view v-slot="{ Component }">
           <keep-alive
-            include="library,reader,search,specialAttention,actorVideo,yfantasy,fourkhd,fanqie"
+            include="library,reader,search,stats,specialAttention,actorVideo,yfantasy,fourkhd,fanqie"
             :max="10"
           >
             <component
@@ -279,6 +279,7 @@ import {
   PeopleTeam24Regular,
   Search24Regular,
   Globe24Regular,
+  ChartMultiple24Regular,
   MoviesAndTv24Regular,
   Add16Regular,
   WeatherMoon20Regular,
@@ -476,7 +477,10 @@ function handleMenuClick(index: number, item: any) {
   router.push({ name: item.name })
 }
 
-const bottomMenuItems = [{ icon: SettingsSharp, name: 'setting' }]
+const bottomMenuItems = [
+  { icon: ChartMultiple24Regular, name: 'stats' },
+  { icon: SettingsSharp, name: 'setting' }
+]
 
 function onSelectSite(site: any) {
   if (!siteInstances[site.site]) {
