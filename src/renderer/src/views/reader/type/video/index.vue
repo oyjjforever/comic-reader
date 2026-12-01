@@ -285,6 +285,15 @@ const autoNext = computed(() => settingStore.setting.videoAutoNext ?? false)
 function onVideoEnded() {
   if (autoNext.value) emit('ended-next')
 }
+
+/** 重新播放当前视频（连播开启但没有下一个时由阅读器根调用） */
+function replay() {
+  const v = videoRef.value
+  if (!v) return
+  v.currentTime = 0
+  v.play().catch(() => {})
+}
+defineExpose({ replay })
 const props = defineProps<{
   file: Object
 }>()
