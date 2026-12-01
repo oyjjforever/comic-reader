@@ -50,7 +50,6 @@
         <div class="reader-container">
           <component
             :is="readerComponent"
-            ref="readerCompRef"
             :file="currentFile"
             :next-file="nextFileInPair"
             :list="page.list"
@@ -312,14 +311,13 @@ const onSetDoublePage = (value: boolean) => {
 const handleScrollPage = (index: number) => {
   jumpToPage(index)
 }
-// 视频自动连播：播完翻到下一个视频；已是最后一个（含单视频）时不自动
-// 跨篇（进下一篇保持手动翻页的双触发确认语义），改为重新播放当前视频
-const readerCompRef = ref()
+// 视频自动连播：播完翻到下一个视频；已是最后一个时不自动跨篇（进下一篇
+// 保持手动翻页的双触发确认语义），仅提示。单视频在子组件内保持原生 loop
 const handleVideoEndedNext = () => {
   if (page.index < page.total - 1) {
     nextPage()
   } else {
-    readerCompRef.value?.replay?.()
+    message.info('已播完本作品最后一个视频')
   }
 }
 const isAutoPlaying = ref(false)

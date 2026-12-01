@@ -5,7 +5,7 @@
       ref="videoRef"
       controls
       autoplay
-      :loop="!autoNext"
+      :loop="!autoNext || isSingleVideo"
       :key="video.fullPath"
       @timeupdate="onTimeUpdate"
       @loadedmetadata="onVideoLoaded"
@@ -279,23 +279,18 @@ const router = useRouter()
 const route = useRoute()
 const settingStore = useSettingStore()
 
-// ===== 自动连播：开关在 设置→阅读设置（videoAutoNext），这里只读；
-// 开启时去掉 video 的 loop（否则 ended 永远不触发），播完通知根组件翻页 =====
+// ===== 自动连播：开关在 设置→阅读设置（videoAutoNext），这里只读。
+// 开启时去掉 video 的 loop（否则 ended 永远不触发），播完通知根组件翻页；
+// 单视频没有"下一个"可连，保持原生 loop 循环 =====
 const autoNext = computed(() => settingStore.setting.videoAutoNext ?? false)
+const isSingleVideo = computed(() => !props.list || props.list.length <= 1)
 function onVideoEnded() {
   if (autoNext.value) emit('ended-next')
 }
-
-/** 重新播放当前视频（连播开启但没有下一个时由阅读器根调用） */
-function replay() {
-  const v = videoRef.value
-  if (!v) return
-  v.currentTime = 0
-  v.play().catch(() => {})
-}
-defineExpose({ replay })
 const props = defineProps<{
   file: Object
+  /** 作品文件清单（根组件传入）：判断是否单视频 */
+  list?: Object[]
 }>()
 const emit = defineEmits<{
   /** 自动连播：当前视频播完（开关开启时触发），由阅读器根翻到下一个视频 */
