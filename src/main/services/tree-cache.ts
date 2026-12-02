@@ -10,8 +10,9 @@ import log from '../../utils/log'
  * 一次递归 readdir 建整棵目录树（目录骨架 + 每目录的 fileCount/封面/内容类型），
  * 常驻内存 + 落盘 userData/tree-cache/<namespace>.json；fs.watch 递归监听实时增量，
  * 外部（资源管理器）建/删/改名/移动文件夹半秒内补丁进内存树。
- * 内存树是唯一真相源；查询接口（children/lookup）供网格与目录树快速取数，
- * 打开作品仍走各处原有实时校验，本服务只做展示索引。
+ * 内存树是唯一真相源；查询接口（children）供目录树/全量树快速取数
+ * （右侧网格列表不缓存，走各处原有实时链路），打开作品仍走原有实时校验，
+ * 本服务只做展示索引。
  *
  * 扩展名清单与 determineMediaType 逻辑镜像自 src/preload/plugins/media.ts，
  * 保证 contentType / 封面口径与 getFolderInfo 一致（改动需两处同步）。
@@ -142,7 +143,7 @@ interface DirEntries {
     fileNames: string[]
 }
 
-/** readdir 一次：目录名 + 文件扩展名/名称（文件按自然序，供封面取首图） */
+/** readdir 一次：目录名 + 文件扩展名/名称（都按自然序：目录供 childPaths、文件供封面取首图） */
 async function readDirEntries(dirPath: string): Promise<DirEntries> {
     const items = await fsp.readdir(dirPath, { withFileTypes: true })
     const dirNames: string[] = []
@@ -154,6 +155,7 @@ async function readDirEntries(dirPath: string): Promise<DirEntries> {
             files.push({ name: item.name, ext: path.extname(item.name).toLowerCase() })
         }
     }
+    dirNames.sort(naturalCompare)
     files.sort((a, b) => naturalCompare(a.name, b.name))
     return { dirNames, fileExts: files.map((f) => f.ext), fileNames: files.map((f) => f.name) }
 }
@@ -667,30 +669,6 @@ export function getChildren(
         if (childNode) out.push(toFolderInfo(childNode))
     }
     return out
-}
-
-/** 单目录元数据查询（网格 FolderInfo 组装用；时间戳由调用方按需 stat） */
-export function lookup(
-    namespace: string,
-    fullPath: string
-): {
-    name: string
-    isLeaf: boolean
-    fileCount: number
-    coverPath: string | null
-    contentType: string
-} | null {
-    const n = norm(fullPath)
-    const tree = findTreeWithNode(namespace, n)
-    const node = tree?.nodes.get(n)
-    if (!tree || !node) return null
-    return {
-        name: node.name,
-        isLeaf: node.isLeaf,
-        fileCount: node.fileCount,
-        coverPath: node.coverPath,
-        contentType: node.contentType
-    }
 }
 
 /**

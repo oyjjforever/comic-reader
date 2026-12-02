@@ -24,10 +24,6 @@ export default {
     children: (namespace: string, dirPath: string) =>
         ipcRenderer.invoke('tree-cache:children', namespace, dirPath),
 
-    /** 单目录元数据（fileCount/封面/类型；未命中返回 null） */
-    lookup: (namespace: string, fullPath: string) =>
-        ipcRenderer.invoke('tree-cache:lookup', namespace, fullPath),
-
     /** 树变更通知（watcher/refresh/校验后触发），返回退订函数 */
     onUpdated: (callback: (namespace: string) => void): (() => void) => {
         const handler = (_event: unknown, namespace: string) => callback(namespace)

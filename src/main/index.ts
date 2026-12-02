@@ -484,9 +484,6 @@ app.whenReady().then(async () => {
   ipcMain.handle('tree-cache:children', (_event, namespace: string, dirPath: string) =>
     treeCache.getChildren(namespace, dirPath)
   )
-  ipcMain.handle('tree-cache:lookup', (_event, namespace: string, fullPath: string) =>
-    treeCache.lookup(namespace, fullPath)
-  )
   // 提供手动检查的 IPC
   ipcMain.handle('update:check', async () => {
     return checkUpdate(mainWindow)

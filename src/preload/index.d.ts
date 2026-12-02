@@ -281,16 +281,6 @@ declare global {
       ) => Promise<
         Array<{ name: string; fullPath: string; isLeaf: boolean; fileCount: number; coverPath?: string; contentType: string }> | null
       >
-      lookup: (
-        namespace: string,
-        fullPath: string
-      ) => Promise<{
-        name: string
-        isLeaf: boolean
-        fileCount: number
-        coverPath: string | null
-        contentType: string
-      } | null>
       onUpdated: (callback: (namespace: string) => void) => () => void
     }
     server: {
