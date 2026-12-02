@@ -478,11 +478,15 @@ app.whenReady().then(async () => {
     treeCache.refresh(namespace, roots)
   )
   ipcMain.handle('tree-cache:get', (_event, namespace: string) => treeCache.get(namespace))
-  ipcMain.handle('tree-cache:rescan-dir', (_event, namespace: string, dirPath: string) =>
-    treeCache.rescanDir(namespace, dirPath)
+  ipcMain.handle(
+    'tree-cache:rescan-dir',
+    (_event, namespace: string, dirPath: string, noLeaf?: boolean) =>
+      treeCache.rescanDir(namespace, dirPath, noLeaf === true)
   )
-  ipcMain.handle('tree-cache:children', (_event, namespace: string, dirPath: string) =>
-    treeCache.getChildren(namespace, dirPath)
+  ipcMain.handle(
+    'tree-cache:children',
+    (_event, namespace: string, dirPath: string, noLeaf?: boolean) =>
+      treeCache.getChildren(namespace, dirPath, noLeaf === true)
   )
   // 提供手动检查的 IPC
   ipcMain.handle('update:check', async () => {

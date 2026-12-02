@@ -16,13 +16,16 @@ export default {
     /** 当前内存快照（收到 updated 通知后重取） */
     get: (namespace: string) => ipcRenderer.invoke('tree-cache:get', namespace),
 
-    /** App 内目录操作后的确定性补丁，返回该目录最新子目录列表 */
-    rescanDir: (namespace: string, dirPath: string) =>
-        ipcRenderer.invoke('tree-cache:rescan-dir', namespace, dirPath),
+    /**
+     * App 内目录操作后的确定性补丁，返回该目录最新子目录列表。
+     * noLeaf（书架口径）：过滤叶子 + 把"子目录全是叶子"的目录标成显示叶（isLeaf:true）
+     */
+    rescanDir: (namespace: string, dirPath: string, noLeaf?: boolean) =>
+        ipcRenderer.invoke('tree-cache:rescan-dir', namespace, dirPath, noLeaf),
 
-    /** 目录的子目录列表（FolderInfo 形状；未命中返回 null） */
-    children: (namespace: string, dirPath: string) =>
-        ipcRenderer.invoke('tree-cache:children', namespace, dirPath),
+    /** 目录的子目录列表（FolderInfo 形状；未命中返回 null）。noLeaf 口径同 rescanDir */
+    children: (namespace: string, dirPath: string, noLeaf?: boolean) =>
+        ipcRenderer.invoke('tree-cache:children', namespace, dirPath, noLeaf),
 
     /** 树变更通知（watcher/refresh/校验后触发），返回退订函数 */
     onUpdated: (callback: (namespace: string) => void): (() => void) => {

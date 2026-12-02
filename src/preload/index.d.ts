@@ -271,13 +271,15 @@ declare global {
       } | null>
       rescanDir: (
         namespace: string,
-        dirPath: string
+        dirPath: string,
+        noLeaf?: boolean
       ) => Promise<
         Array<{ name: string; fullPath: string; isLeaf: boolean; fileCount: number; coverPath?: string; contentType: string }> | null
       >
       children: (
         namespace: string,
-        dirPath: string
+        dirPath: string,
+        noLeaf?: boolean
       ) => Promise<
         Array<{ name: string; fullPath: string; isLeaf: boolean; fileCount: number; coverPath?: string; contentType: string }> | null
       >

@@ -128,9 +128,10 @@ async function getFolderTree(
     dirPath: string,
     noLeaf: boolean = false
 ): Promise<FolderInfo[]> {
-    // 快路径：主进程树缓存（内存树，外部变动由 watcher 实时同步）；未命中回退实时扫描
-    const cached = await treeCache.children('', dirPath).catch(() => null)
-    if (cached) return noLeaf ? cached.filter(_ => !_.isLeaf) : cached
+    // 快路径：主进程树缓存（内存树，外部变动由 watcher 实时同步）；noLeaf 口径（过滤叶子 +
+    // 标显示叶）由主进程一并处理；未命中回退实时扫描
+    const cached = await treeCache.children('', dirPath, noLeaf).catch(() => null)
+    if (cached) return cached
     try {
         const tree = await File.getDirectFoldersFromPath(dirPath)
         return noLeaf ? tree.filter(_ => !_.isLeaf) : tree

@@ -665,12 +665,24 @@ function toFolderInfo(node: TreeNode) {
     }
 }
 
+/** 目录的子目录里是否还有非叶（noLeaf 口径下过滤后还有可展开的层） */
+function hasNonLeafChild(tree: NamespaceTree, node: TreeNode): boolean {
+    return node.childPaths.some((p) => {
+        const child = tree.nodes.get(p)
+        return !!child && !child.isLeaf
+    })
+}
+
 /**
  * 目录的子目录列表（FolderInfo 形状）。namespace 或路径未命中返回 null（调用方回退实时扫描）。
+ * noLeaf（书架口径）：过滤叶子，并把"子目录全是叶子"的目录标成显示叶（isLeaf:true）——
+ * 过滤后它已无可展开层，显式 isLeaf:false 会让 naive-ui treemate 渲染展开箭头（点了只展开出空）。
+ * 与渲染层 getSnapshotChildren / getSnapshotLeafState 同规则（三处同步改）。
  */
 export function getChildren(
     namespace: string,
-    dirPath: string
+    dirPath: string,
+    noLeaf: boolean = false
 ): ReturnType<typeof toFolderInfo>[] | null {
     const n = norm(dirPath)
     const tree = findTreeWithNode(namespace, n)
@@ -680,18 +692,24 @@ export function getChildren(
     const out: ReturnType<typeof toFolderInfo>[] = []
     for (const child of node.childPaths) {
         const childNode = tree.nodes.get(child)
-        if (childNode) out.push(toFolderInfo(childNode))
+        if (!childNode) continue
+        if (noLeaf && childNode.isLeaf) continue
+        const info = toFolderInfo(childNode)
+        if (noLeaf && !hasNonLeafChild(tree, childNode)) info.isLeaf = true
+        out.push(info)
     }
     return out
 }
 
 /**
- * 确定性补丁：App 内操作（移动/改名/删除）后同步重扫该目录，返回其最新子目录列表。
+ * 确定性补丁：App 内操作（移动/改名/删除）后同步重扫该目录，返回其最新子目录列表
+ * （noLeaf 口径透传给 getChildren，与懒加载同一套显示口径）。
  * 目录不在树中时补其父目录（新增/删除场景）。无可用树返回 null。
  */
 export async function rescanDir(
     namespace: string,
-    dirPath: string
+    dirPath: string,
+    noLeaf: boolean = false
 ): Promise<ReturnType<typeof getChildren> | null> {
     const n = norm(dirPath)
     const tree = store.get(namespace)
@@ -702,7 +720,7 @@ export async function rescanDir(
     await patchDir(tree, target, done)
     schedulePersist(tree)
     notifier?.(namespace)
-    return getChildren(namespace, n)
+    return getChildren(namespace, n, noLeaf)
 }
 
 /** 卸载一棵树（关 watcher、清定时器；缓存文件保留，脏数据先落盘） */

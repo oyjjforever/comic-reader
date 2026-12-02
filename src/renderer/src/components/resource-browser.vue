@@ -351,7 +351,14 @@ import type { RandomScope } from '@renderer/composables/use-media-open'
 interface ResourceBrowserProps {
   resourcePaths: string[]
   // 数据提供者
-  provideTree: (rootPath: string) => Promise<any[]>
+  // opts.rescan：App 内目录操作（改名/移动/删除）后的重取口径——提供方负责先让树缓存
+  // 确定性补丁再返回，且与懒加载同一套显示口径（如书架过滤叶子/标显示叶）
+  provideTree: (rootPath: string, opts?: { rescan?: boolean }) => Promise<any[]>
+  /**
+   * 树节点的显示叶判定（不渲染展开箭头）。同步判定；未知（如快照未就绪/路径不在树内）
+   * 返回 null——按可展开兜底，展开时触发 on-load 懒加载。收藏分组节点用（它们无 children 信息）
+   */
+  isTreeDisplayLeaf?: (fullPath: string) => boolean | null
   provideList?: (folderPath: string) => Promise<FolderInfo[]>
   provideFavorites: () => Promise<FolderInfo[]>
   // 行为
@@ -722,6 +729,9 @@ const handleTreeLoad = async (node: any) => {
     // 收藏节点不再在树内置顶（统一进顶部分组），仅保留书签图标状态
     assignTreeKeys(res)
     node.children = res
+    // 展开结果为空（收藏分组里状态未知的叶子、或首帧实时链路建出的"子目录全是被过滤
+    // 叶子"的目录）→ 标叶收掉空箭头；treemate 判叶只认节点上的显式 isLeaf
+    node.isLeaf = res.length === 0
   } catch (error: any) {
     message.error(`加载子节点失败: ${error.message}`)
   }
@@ -1239,6 +1249,8 @@ const fetchTreeData = async () => {
             fullPath: path,
             treeKey: path,
             isRoot: true,
+            // 资源根同理：无可显示子节点（如书架口径下作品直接放在根下、全被过滤）不渲染空箭头
+            isLeaf: treeData.length === 0,
             children: treeData
           }
         } catch (error: any) {
@@ -1270,16 +1282,21 @@ const loadBookmarkGroup = async () => {
     const folderTags = (await window.tag.getFolderTags(undefined, props.namespace)) || []
     const children = folderTags
       .filter((t: any) => t.folderPath)
-      .map((t: any) => ({
-        name: String(t.folderPath).split(/[\\/]/).pop() || t.folderPath,
-        fullPath: t.folderPath,
-        // 分组内节点与原树同路径，key 加前缀避免 n-tree 重复 key
-        treeKey: `bm:${t.folderPath}`,
-        // treemate 规则：无 children 且未显式 isLeaf:false 的节点算叶子（不渲染箭头）；
-        // 显式声明非叶子才会显示展开按钮并在展开时触发 on-load 懒加载
-        isLeaf: false,
-        isBookmarked: true
-      }))
+      .map((t: any) => {
+        // 快照已知是显示叶（真叶子，或书架口径下子目录全是叶子的目录）→ 标叶，不渲染空箭头；
+        // 未知（快照未就绪/路径不在树内）保持可展开，展开时触发 on-load 懒加载
+        const displayLeaf = props.isTreeDisplayLeaf?.(t.folderPath)
+        return {
+          name: String(t.folderPath).split(/[\\/]/).pop() || t.folderPath,
+          fullPath: t.folderPath,
+          // 分组内节点与原树同路径，key 加前缀避免 n-tree 重复 key
+          treeKey: `bm:${t.folderPath}`,
+          // treemate 规则：无 children 且未显式 isLeaf:false 的节点算叶子（不渲染箭头）；
+          // 显式声明非叶子才会显示展开按钮并在展开时触发 on-load 懒加载
+          isLeaf: displayLeaf === true,
+          isBookmarked: true
+        }
+      })
 
     const index = tree.data.findIndex((n) => n.fullPath === BOOKMARK_GROUP_KEY)
     if (children.length === 0) {
@@ -1581,13 +1598,16 @@ const reloadTreeNodeChildren = async (folderPath: string) => {
   const nodes = findNodes(tree.data, false, [])
   if (nodes.length === 0) return
   try {
-    // 优先走主进程确定性补丁（App 内改名/移动/删除立即生效，不等 watcher 防抖），
-    // 树缓存不可用时回退 provideTree（快照/逐层 IPC）
-    const children =
-      (await window.treeCache.rescanDir(props.namespace, folderPath).catch(() => null)) ||
-      (await props.provideTree(folderPath))
+    // 经 provideTree 的 rescan 口径取数：提供方先让树缓存做确定性补丁（App 内改名/移动/
+    // 删除立即生效，不等 watcher 防抖），且与懒加载同一套显示口径；provideTree 自带回退
+    const children = await props.provideTree(folderPath, { rescan: true })
     assignTreeKeys(children)
-    for (const node of nodes) node.children = children
+    for (const node of nodes) {
+      node.children = children
+      // 重判自身的显示叶（显示子节点为空 ⟺ 自身是显示叶；treemate 判叶只认显式 isLeaf）：
+      // 覆盖"最后一个可展开子目录被移走"（收箭头）与"显示叶目录移入了可展开子目录"（恢复箭头）
+      node.isLeaf = children.length === 0
+    }
   } catch (error: any) {
     console.warn(`刷新树节点失败: ${folderPath}`, error)
   }

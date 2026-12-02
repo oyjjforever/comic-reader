@@ -5,6 +5,7 @@
       ref="resourceBrowserRef"
       :resource-paths="resourcePaths"
       :provide-tree="provideTree"
+      :is-tree-display-leaf="isTreeDisplayLeaf"
       :provide-list="mode === 'video' ? provideVideoList : undefined"
       :provide-favorites="provideFavorites"
       :namespace="namespace"
@@ -58,7 +59,7 @@ import { useMediaOpen } from '@renderer/composables/use-media-open'
 import { flyStageEl, flyBookClose, flyDiscClose } from '@renderer/composables/use-media-card'
 import { immersiveCover } from '@renderer/views/reader/reader-state'
 import { useSettingStore } from '@renderer/plugins/store'
-import { ensureSnapshot, getSnapshotChildren } from '@renderer/utils/full-tree'
+import { ensureSnapshot, getSnapshotChildren, getSnapshotLeafState } from '@renderer/utils/full-tree'
 
 const route = useRoute()
 const settingStore = useSettingStore()
@@ -85,13 +86,30 @@ const resourcePaths = computed(() =>
 )
 
 // ===== 数据提供者 =====
-// 目录树走主进程缓存快照（library 挂载时后台预热，外部文件变动由 watcher 增量
-// 同步）；快照未就绪（冷启动首帧/缓存不可用）回退逐层 IPC
-const provideTree = async (rootPath: string) => {
-  const snapshotChildren = getSnapshotChildren(namespace.value, rootPath, mode.value === 'book')
-  if (snapshotChildren) return snapshotChildren
-  return await window.media.getFolderTree(rootPath, mode.value === 'book')
+// 目录树走主进程缓存快照（library 挂载时后台预热，外部文件变动由 watcher 增量同步）。
+// 快照未就绪（冷启动首帧）先等缓存文件水合（毫秒级）再取一次；仍未命中（无缓存/扫描中/
+// 缓存不可用）才回退逐层 IPC——尽量让整棵树来自同一份数据，排序/路径/显示叶口径才一致
+const noLeaf = computed(() => mode.value === 'book')
+const provideTree = async (rootPath: string, opts?: { rescan?: boolean }) => {
+  // App 内目录操作后（改名/移动/删除）：先让主进程确定性补丁（不等 watcher 防抖）。
+  // 必须用它的返回值——渲染层快照要等 onUpdated 通知才重取，此刻还是旧的
+  if (opts?.rescan) {
+    const patched = await window.treeCache
+      .rescanDir(namespace.value, rootPath, noLeaf.value)
+      .catch(() => null)
+    if (patched) return patched
+  }
+  const hit = getSnapshotChildren(namespace.value, rootPath, noLeaf.value)
+  if (hit) return hit
+  await ensureSnapshot(namespace.value, (resourcePaths.value || []).filter(Boolean))
+  const retry = getSnapshotChildren(namespace.value, rootPath, noLeaf.value)
+  if (retry) return retry
+  return await window.media.getFolderTree(rootPath, noLeaf.value)
 }
+
+// 收藏分组节点的显示叶判定（快照已知才给结论；未知按可展开兜底）
+const isTreeDisplayLeaf = (fullPath: string) =>
+  getSnapshotLeafState(namespace.value, fullPath, noLeaf.value)
 
 // 后台预热树缓存：读本地缓存秒回（顺带在主进程启动 watcher）；无缓存触发一次
 // 主进程全量扫描（秒级）。roots/模块变化（设置里改目录、切书架/视频）时重预热

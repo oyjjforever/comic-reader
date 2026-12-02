@@ -102,11 +102,7 @@ export function getSnapshotChildren(
       const m = entry.meta.get(cp)
       if (!m) continue
       if (noLeaf && m.l) continue // 书架口径：过滤叶子（与 getFolderTree(noLeaf) 一致）
-      // 书架口径的"显示叶"：自身非叶但子目录全是叶子（过滤后无可展开层）→ 标 isLeaf，
-      // 免得 treemate 按显式 isLeaf:false 给它显示展开箭头（点了也只展开出空）。
-      // 实时链路无全树信息判不了此项，属快照链路独有的预判。
-      const displayLeaf = noLeaf ? !hasExpandableChild(entry, cp) : m.l
-      out.push({ name: m.n, fullPath: cp, isLeaf: displayLeaf })
+      out.push({ name: m.n, fullPath: cp, isLeaf: isDisplayLeaf(entry, cp, m.l, noLeaf) })
     }
     return out
   }
@@ -114,8 +110,39 @@ export function getSnapshotChildren(
   return entry.meta.has(p) ? [] : null
 }
 
+/**
+ * 单个路径的显示叶判定（收藏分组节点用）：true = 树上不渲染展开箭头。
+ * 快照未就绪或路径不在树内返回 null（未知，调用方按可展开兜底走 on-load 懒加载）。
+ */
+export function getSnapshotLeafState(
+  namespace: string,
+  fullPath: string,
+  noLeaf: boolean
+): boolean | null {
+  const entry = snapshotStore.get(namespace)
+  if (!entry) return null
+  const p = normPath(fullPath)
+  const m = entry.meta.get(p)
+  if (!m) return null
+  return isDisplayLeaf(entry, p, m.l, noLeaf)
+}
+
+/**
+ * 显示叶规则（与主进程 tree-cache.ts getChildren 同规则，两处同步改）：
+ * 普通口径按真实 isLeaf；书架口径（noLeaf）下"子目录全是叶子"的目录也算——
+ * 过滤后它已无可展开层，显式 isLeaf:false 会让 naive-ui treemate 渲染展开箭头（点了只展开出空）。
+ */
+function isDisplayLeaf(
+  entry: SnapshotEntry,
+  dirPath: string,
+  isLeaf: boolean,
+  noLeaf: boolean
+): boolean {
+  return noLeaf ? !hasNonLeafChild(entry, dirPath) : isLeaf
+}
+
 /** 目录的子目录里是否还有非叶（书架口径下还有可展开的层） */
-function hasExpandableChild(entry: SnapshotEntry, dirPath: string): boolean {
+function hasNonLeafChild(entry: SnapshotEntry, dirPath: string): boolean {
   const children = entry.childrenMap.get(dirPath)
   if (!children) return false
   return children.some((cp) => {
@@ -144,20 +171,40 @@ function initTreeCacheBridge(): void {
 }
 initTreeCacheBridge()
 
+/** 预热进行中的 promise（按 namespace 去重：并发的 provideTree 共用同一次 load） */
+const ensuring = new Map<string, Promise<void>>()
+
+const sameRoots = (a: string[], b: string[]) => a.length === b.length && a.every((p) => b.includes(p))
+
 /**
- * 后台预热：进书架时调用。缓存文件命中直接水合快照并启动主进程 watcher；
- * 未命中触发一次主进程全量扫描（秒级，后台静默）。
+ * 确保 namespace 的快照就绪（侧栏树 provideTree 的数据源），可 await。
+ * 只等"快阶段"——缓存文件命中（load，毫秒级）；未命中则后台触发主进程全量扫描
+ * （refresh，秒级；完成时经 onUpdated 通知重取快照），不阻塞调用方，侧栏先走实时链路。
+ * 已就绪且 roots 一致时立即返回；并发调用共用同一次 load。
  */
-export async function ensureSnapshot(namespace: string, roots: string[]): Promise<void> {
-  const clean = roots.filter(Boolean)
-  if (clean.length === 0) return
-  try {
-    const loaded = await window.treeCache.load(namespace, clean)
-    const snapshot = loaded || (await window.treeCache.refresh(namespace, clean))
-    if (snapshot) snapshotStore.set(namespace, hydrateSnapshot(snapshot))
-  } catch (e) {
-    console.warn('[FullTree] 树缓存预热失败（侧栏/网格走原实时链路）:', e)
-  }
+export function ensureSnapshot(namespace: string, roots: string[]): Promise<void> {
+  const clean = roots.filter(Boolean).map(normPath)
+  if (clean.length === 0) return Promise.resolve()
+  const ready = snapshotStore.get(namespace)
+  if (ready && sameRoots(ready.roots, clean)) return Promise.resolve()
+  const inflight = ensuring.get(namespace)
+  if (inflight) return inflight
+  const task = (async () => {
+    try {
+      const loaded = await window.treeCache.load(namespace, clean)
+      if (loaded) {
+        snapshotStore.set(namespace, hydrateSnapshot(loaded))
+        return
+      }
+      void window.treeCache.refresh(namespace, clean).catch(() => {})
+    } catch (e) {
+      console.warn('[FullTree] 树缓存预热失败（侧栏/网格走原实时链路）:', e)
+    } finally {
+      ensuring.delete(namespace)
+    }
+  })()
+  ensuring.set(namespace, task)
+  return task
 }
 
 /** 快照 → FullTreeNode 图（含叶子节点，move-dialog 口径） */
