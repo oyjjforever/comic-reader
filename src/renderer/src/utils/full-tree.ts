@@ -24,8 +24,11 @@ export const moduleTreeCache = new Map<string, FullTreeNode[]>()
 export const treeCacheKey = (namespace: string, roots: string[]) =>
   `${namespace}|${roots.join('||')}`
 
-// ===== 路径归一（与主进程 norm 口径一致：统一反斜杠、去尾分隔符） =====
-const normPath = (p: string) => p.replace(/[\\/]+$/, '').replace(/\//g, '\\')
+// ===== 路径归一（去尾分隔符 + 统一正斜杠） =====
+// 输出正斜杠是刻意的：旧实时链路 fast-glob 的绝对路径就是正斜杠，收藏/标签等
+// 库表按 fullPath 精确匹配（isFolderTagged 无归一化），树节点路径必须与此对齐，
+// 否则书签图标查表 miss。主进程树缓存内部用反斜杠，IPC 出口已转正斜杠。
+const normPath = (p: string) => p.replace(/[\\/]+$/, '').replace(/\\/g, '/')
 const baseName = (p: string) => {
   const n = normPath(p)
   const idx = Math.max(n.lastIndexOf('\\'), n.lastIndexOf('/'))

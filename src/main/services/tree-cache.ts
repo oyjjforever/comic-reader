@@ -654,7 +654,10 @@ function findTreeWithNode(namespace: string, fullPath: string): NamespaceTree | 
 function toFolderInfo(node: TreeNode) {
     return {
         name: node.name,
-        fullPath: node.fullPath,
+        // 出口统一正斜杠：旧实时链路 fast-glob 的绝对路径即正斜杠，收藏/标签等
+        // 库表按 fullPath 精确匹配（isFolderTagged），反斜杠会查表 miss → 书签图标消失。
+        // 仅转换输出对象；内存树/childPaths/watcher 仍是 Windows 反斜杠口径。
+        fullPath: node.fullPath.replace(/\\/g, '/'),
         isLeaf: node.isLeaf,
         fileCount: node.fileCount,
         coverPath: node.coverPath || undefined,
