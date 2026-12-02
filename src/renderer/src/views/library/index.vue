@@ -6,6 +6,7 @@
       :resource-paths="resourcePaths"
       :provide-tree="provideTree"
       :is-tree-display-leaf="isTreeDisplayLeaf"
+      :search-tree="searchTree"
       :provide-list="mode === 'video' ? provideVideoList : undefined"
       :provide-favorites="provideFavorites"
       :namespace="namespace"
@@ -59,7 +60,13 @@ import { useMediaOpen } from '@renderer/composables/use-media-open'
 import { flyStageEl, flyBookClose, flyDiscClose } from '@renderer/composables/use-media-card'
 import { immersiveCover } from '@renderer/views/reader/reader-state'
 import { useSettingStore } from '@renderer/plugins/store'
-import { ensureSnapshot, getSnapshotChildren, getSnapshotLeafState } from '@renderer/utils/full-tree'
+import {
+  ensureSnapshot,
+  getSnapshotChildren,
+  getSnapshotLeafState,
+  searchSnapshot,
+  type TreeSearchResult
+} from '@renderer/utils/full-tree'
 
 const route = useRoute()
 const settingStore = useSettingStore()
@@ -110,6 +117,10 @@ const provideTree = async (rootPath: string, opts?: { rescan?: boolean }) => {
 // 收藏分组节点的显示叶判定（快照已知才给结论；未知按可展开兜底）
 const isTreeDisplayLeaf = (fullPath: string) =>
   getSnapshotLeafState(namespace.value, fullPath, noLeaf.value)
+
+// 顶栏搜索同时搜左侧树：在快照里找树上显示的节点（快照未就绪返回 null，侧栏保持普通树）
+const searchTree = (keyword: string, limit: number): TreeSearchResult | null =>
+  searchSnapshot(namespace.value, keyword, noLeaf.value, limit)
 
 // 后台预热树缓存：读本地缓存秒回（顺带在主进程启动 watcher）；无缓存触发一次
 // 主进程全量扫描（秒级）。roots/模块变化（设置里改目录、切书架/视频）时重预热

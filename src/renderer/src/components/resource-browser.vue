@@ -56,7 +56,7 @@
         <n-input
           v-model:value="search.keyword"
           type="text"
-          placeholder="请输入关键字进行搜索..."
+          placeholder="搜索左侧目录与右侧作品..."
           clearable
           class="search-input"
           @input="handleSearchInput"
@@ -124,9 +124,34 @@
       <template v-else>
         <aside class="sidebar" :class="{ 'sidebar-hidden': isSidebarHidden }">
           <div class="sidebar-content">
+            <!-- 搜索结果树（顶栏关键字驱动，数据来自树缓存快照）：资源根 → 命中节点的祖先链 → 命中节点。
+                 受控展开：容器全展开使命中可见，命中节点默认折叠、可手动展开（on-load 取真实子目录）；
+                 无结果时让位空态 -->
+            <template v-if="isTreeSearching">
+              <n-tree
+                v-if="searchTreeData.length"
+                :data="searchTreeData"
+                :node-props="nodeProps"
+                :on-load="handleTreeLoad"
+                key-field="treeKey"
+                label-field="name"
+                block-line
+                class="folder-tree"
+                :selected-keys="tree.currentKey ? [tree.currentKey] : []"
+                :expanded-keys="searchExpandedKeys"
+                :render-label="renderTreeNode"
+                :indent="20"
+                @update:expanded-keys="onSearchTreeExpandedUpdate"
+              />
+              <div v-else class="tree-search-empty">未找到匹配的文件夹</div>
+              <div v-if="treeSearchTruncated" class="tree-search-more">
+                仅显示前 {{ TREE_SEARCH_LIMIT }} 条，请输入更精确的关键词
+              </div>
+            </template>
+
             <!-- 文件夹树视图（treeKey 作 key：收藏分组内节点与原树同路径，用 bm: 前缀避免重复 key） -->
             <n-tree
-              v-if="currentViewMode === 'folders'"
+              v-else-if="currentViewMode === 'folders'"
               :data="tree.data"
               :node-props="nodeProps"
               :on-load="handleTreeLoad"
@@ -304,6 +329,11 @@
 
 <script setup lang="ts">
 import type { FolderInfo } from '@/typings/file'
+import {
+  buildSearchTree,
+  type SearchTreeNode,
+  type TreeSearchResult
+} from '@renderer/utils/full-tree'
 import { isImageFilePath } from '@/typings/media'
 import ResponsiveVirtualGrid from '@renderer/components/responsive-virtual-grid.vue'
 import TagDialog from '@renderer/components/tag-dialog.vue'
@@ -359,6 +389,11 @@ interface ResourceBrowserProps {
    * 返回 null——按可展开兜底，展开时触发 on-load 懒加载。收藏分组节点用（它们无 children 信息）
    */
   isTreeDisplayLeaf?: (fullPath: string) => boolean | null
+  /**
+   * 左侧目录树搜索（顶栏搜索框驱动）：按名称在树缓存快照里找树上显示的节点。
+   * 返回扁平命中（含祖先链）；快照未就绪返回 null——侧栏保持普通树
+   */
+  searchTree?: (keyword: string, limit: number) => TreeSearchResult | null
   provideList?: (folderPath: string) => Promise<FolderInfo[]>
   provideFavorites: () => Promise<FolderInfo[]>
   // 行为
@@ -425,9 +460,15 @@ const currentViewMode = ref<'folders' | 'favorites' | 'history' | 'downloads' | 
 )
 // 精彩片段视图引用（用于刷新）
 const highlightsRef = ref()
+// 顶栏搜索同时驱动左侧目录树：树搜索关键字（与 search.keyword 同步，走同一防抖节拍）
+const treeSearchKeyword = ref('')
+// 搜索时点过左侧命中节点 → 右侧暂不按关键字过滤（显示所点目录的全部内容）；
+// 修改/清空关键字、切换视图时恢复过滤
+const gridFilterSuspended = ref(false)
 watch(currentViewMode, () => {
   toggleMultiSelectMode(false)
   grid.filterRows = grid.rows = []
+  gridFilterSuspended.value = false
   refresh()
 })
 // 性能优化
@@ -514,13 +555,13 @@ const refreshFolderData = () => {
 // 处理搜索输入
 const handleSearchInput = (value: string) => {
   search.keyword = value
-  debounceQuery()
+  applyKeywordChange()
 }
 
 // 处理搜索清空
 const handleSearchClear = () => {
   search.keyword = ''
-  debounceQuery()
+  applyKeywordChange()
 }
 // 设置按钮回调
 const handleSettingClick = () => {
@@ -548,7 +589,8 @@ const query = async (keyword?: string) => {
   try {
     let list = [...grid.rows]
     const kw = (keyword ?? search.keyword).trim()
-    if (kw) {
+    // 搜索时点过左侧命中节点 → 右侧显示所点目录的全部内容，不按关键字过滤
+    if (kw && !gridFilterSuspended.value) {
       const _kw = kw.toLowerCase()
       list = list.filter((folder) => folder.name?.toLowerCase().includes(_kw))
     }
@@ -570,6 +612,12 @@ const query = async (keyword?: string) => {
   }
 }
 const debounceQuery = debounce(query, 300)
+// 关键字变化：左侧切搜索结果树 + 右侧恢复按关键字过滤，两者同一防抖节拍
+const applyKeywordChange = debounce(() => {
+  treeSearchKeyword.value = search.keyword.trim()
+  gridFilterSuspended.value = false
+  void query()
+}, 300)
 const refresh = async () => {
   if (!props.resourcePaths || props.resourcePaths.length === 0) return
   // 手动刷新兼作树缓存校验兜底：触发主进程全量复扫（后台），快照与缓存随后更新
@@ -670,6 +718,8 @@ const nodeProps = ({ option }: { option: any }) => {
       tree.currentKey = option.fullPath
       currentViewMode.value = 'folders'
       tree.currentNode = option
+      // 搜索结果树里点节点 = 进该目录看全部内容：右侧暂不按关键字过滤（再改关键字后恢复）
+      if (isTreeSearching.value) gridFilterSuspended.value = true
       fetchGridData(option.fullPath as string)
     },
     onContextmenu(e: MouseEvent) {
@@ -679,6 +729,20 @@ const nodeProps = ({ option }: { option: any }) => {
       handleFolderContextMenu(e, option)
     }
   }
+}
+
+// 节点标签：搜索命中节点把命中片段高亮，其余原样
+const renderTreeLabel = (option: any) => {
+  const name = String(option.name ?? '')
+  const kw = treeSearchKeyword.value.toLowerCase()
+  const idx = option.isSearchHit && kw ? name.toLowerCase().indexOf(kw) : -1
+  const labelClass = ['tree-node-label', option.isRoot ? 'root-node-label' : '']
+  if (idx < 0) return h('span', { class: labelClass }, name)
+  return h('span', { class: labelClass }, [
+    name.slice(0, idx),
+    h('span', { class: 'tree-search-hit' }, name.slice(idx, idx + kw.length)),
+    name.slice(idx + kw.length)
+  ])
 }
 
 // 渲染树节点
@@ -702,7 +766,7 @@ const renderTreeNode = ({ option }: { option: any }) => {
         : option.isBookmarked
           ? h(NIcon, { component: BookmarkIcon, class: 'bookmark-icon', size: 16 })
           : null,
-      h('span', { class: ['tree-node-label', isRoot ? 'root-node-label' : ''] }, option.name)
+      renderTreeLabel(option)
     ]
   )
 }
@@ -1220,6 +1284,44 @@ const assignTreeKeys = (nodes: any[], prefix = '') => {
 
 // 默认展开各资源根（treeKey 与根路径一致）
 const defaultExpandedTreeKeys = computed(() => props.resourcePaths.filter(Boolean))
+
+// ===== 目录树搜索（顶栏搜索框驱动；命中来自树缓存快照，见 full-tree.ts searchSnapshot）=====
+// 有关键字且快照就绪时，用"搜索结果树"替换懒加载树：资源根 → 命中节点的祖先链 → 命中节点。
+// 结果树是派生数据：快照更新（外部变动/应用内改名移动删除同步回来）或关键字变化即整体重算。
+const TREE_SEARCH_LIMIT = 300
+const normTreePath = (p: string) => p.replace(/[\\/]+$/, '').replace(/\\/g, '/')
+
+const treeSearch = computed<{ data: SearchTreeNode[]; containers: string[]; truncated: boolean } | null>(
+  () => {
+    // 仅"本地目录"视图有目录树
+    if (currentViewMode.value !== 'folders') return null
+    const kw = treeSearchKeyword.value
+    if (!kw || !props.searchTree) return null
+    const result = props.searchTree(kw, TREE_SEARCH_LIMIT) // 快照未就绪返回 null → 保持普通树
+    if (!result) return null
+
+    // 根节点用设置里的原始路径字符串，与普通树的根 treeKey/标签一致
+    const rawResourcePath = (p: string) =>
+      props.resourcePaths.find((r) => r && normTreePath(r) === p) ?? p
+    const { data, containers } = buildSearchTree(result.hits, rawResourcePath)
+    // 必须是响应式：命中节点懒加载后 handleTreeLoad 就地写 children/isLeaf，n-tree 靠它重建
+    return { data: reactive(data), containers, truncated: result.truncated }
+  }
+)
+
+const isTreeSearching = computed(() => treeSearch.value !== null)
+const searchTreeData = computed(() => treeSearch.value?.data ?? [])
+const treeSearchTruncated = computed(() => treeSearch.value?.truncated ?? false)
+
+// 受控展开：容器（资源根/祖先链）全展开使命中可见，命中节点默认折叠、可手动展开；
+// 结果树重算即重置；结果内手动展开/折叠同步回 ref
+const searchExpandedKeys = ref<string[]>([])
+watch(treeSearch, (result) => {
+  searchExpandedKeys.value = result?.containers ?? []
+})
+const onSearchTreeExpandedUpdate = (keys: Array<string | number>) => {
+  searchExpandedKeys.value = keys as string[]
+}
 
 // 加载树（支持多个根路径）
 const fetchTreeData = async () => {
@@ -2891,6 +2993,25 @@ $dot-overlay-bottom-light: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.o
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  /* 搜索命中片段：琥珀高亮（与书签/根铭牌同色系） */
+  .tree-search-hit {
+    color: #ff9205;
+    font-weight: 600;
+  }
+
+  /* 目录树搜索：无结果空态 / 超出上限的截断提示 */
+  .tree-search-empty,
+  .tree-search-more {
+    padding: 24px 8px;
+    text-align: center;
+    font-size: 12px;
+    color: rgba(var(--ui-overlay-rgb), 0.55);
+  }
+
+  .tree-search-more {
+    padding: 6px 8px 2px;
   }
 
   /* 根节点之间的分隔线：naive-ui 无 --root 修饰类，根节点行由 .root-tree-node 锚定（子树渲染在前一个 wrapper 内，兄弟 wrapper 即相邻根） */

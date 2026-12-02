@@ -1,5 +1,6 @@
 /**
- * 全量目录树共享模块：move-dialog 与书架侧栏树（provideTree 快路径）共用。
+ * 全量目录树共享模块：move-dialog、书架侧栏树（provideTree 快路径）与顶栏搜索的
+ * 目录树结果（searchSnapshot / buildSearchTree）共用。
  *
  * 数据来源已统一为主进程树缓存（src/main/services/tree-cache.ts）：一次 IPC 读
  * 快照（本地文件缓存命中秒回，未命中触发主进程递归扫描），水合成 FullTreeNode
@@ -7,6 +8,8 @@
  * children 的行为依赖它，收到树变更通知时只失效缓存、不热替换已打开的树。
  * 主进程缓存不可用时（理论兜底）回退旧的渲染进程逐目录递归构建。
  */
+import { shallowRef } from 'vue'
+
 export interface FullTreeNode {
   name: string
   fullPath: string
@@ -61,6 +64,22 @@ interface SnapshotEntry {
 }
 
 const snapshotStore = new Map<string, SnapshotEntry>()
+
+/**
+ * 快照版本号：每次快照写入/移除自增。snapshotStore 是普通 Map（非响应式），
+ * 依赖快照内容的 computed（如目录树搜索结果）通过读取本值来追踪重算。
+ */
+export const snapshotVersion = shallowRef(0)
+
+function setSnapshot(namespace: string, entry: SnapshotEntry): void {
+  snapshotStore.set(namespace, entry)
+  snapshotVersion.value++
+}
+
+function removeSnapshot(namespace: string): void {
+  snapshotStore.delete(namespace)
+  snapshotVersion.value++
+}
 
 type TreeSnapshotData = NonNullable<
   Awaited<ReturnType<typeof window.treeCache.load>>
@@ -151,6 +170,160 @@ function hasNonLeafChild(entry: SnapshotEntry, dirPath: string): boolean {
   })
 }
 
+// ===== 目录树搜索 =====
+
+export interface TreeSearchHit {
+  /** 正斜杠完整路径 */
+  fullPath: string
+  name: string
+  /** 显示叶（树上不渲染展开箭头） */
+  isLeaf: boolean
+  /** 由资源根到父目录（根在首位；根的 name 为完整路径，与树上的根节点标签一致） */
+  ancestors: Array<{ fullPath: string; name: string }>
+}
+
+export interface TreeSearchResult {
+  hits: TreeSearchHit[]
+  /** 命中数超过 limit，结果被截断 */
+  truncated: boolean
+}
+
+/**
+ * 目录树搜索：在快照里按名称找树上显示的节点（不分大小写、包含即命中，与网格过滤同规则）。
+ * 从各资源根逐层广度优先——浅层命中排在前，同层内保持树的顺序。资源根本身不参与匹配
+ * （只作为结果的顶层容器）；noLeaf（书架口径）下真叶子不进树，直接跳过。
+ * 快照未就绪返回 null（调用方保持普通树）。
+ */
+export function searchSnapshot(
+  namespace: string,
+  keyword: string,
+  noLeaf: boolean,
+  limit: number
+): TreeSearchResult | null {
+  // 先读版本号再判空：快照未就绪时也要建立依赖，否则快照到了调用方的 computed 不会重算
+  void snapshotVersion.value
+  const entry = snapshotStore.get(namespace)
+  if (!entry) return null
+
+  const result: TreeSearchResult = { hits: [], truncated: false }
+  const kw = keyword.trim().toLowerCase()
+  if (!kw) return result
+
+  interface Item {
+    path: string
+    /** 本节点的祖先链（不含自身） */
+    ancestors: TreeSearchHit['ancestors']
+  }
+  // 多收 1 条用于判定是否还有更多命中
+  const maxCollect = limit + 1
+  let level: Item[] = entry.roots.map((path) => ({ path, ancestors: [] }))
+  while (level.length > 0) {
+    const next: Item[] = []
+    for (const item of level) {
+      const m = entry.meta.get(item.path)
+      if (!m) continue
+      const isRoot = item.ancestors.length === 0
+      if (!isRoot && m.n.toLowerCase().includes(kw)) {
+        result.hits.push({
+          fullPath: item.path,
+          name: m.n,
+          isLeaf: isDisplayLeaf(entry, item.path, m.l, noLeaf),
+          ancestors: item.ancestors
+        })
+        if (result.hits.length >= maxCollect) {
+          result.truncated = true
+          result.hits.pop()
+          return result
+        }
+      }
+      if (m.l) continue // 真叶子：无子目录
+      const childAncestors = [...item.ancestors, { fullPath: item.path, name: isRoot ? item.path : m.n }]
+      for (const child of entry.childrenMap.get(item.path) ?? []) {
+        const cm = entry.meta.get(child)
+        if (!cm) continue
+        if (noLeaf && cm.l) continue // 书架口径：真叶子不进树
+        next.push({ path: child, ancestors: childAncestors })
+      }
+    }
+    level = next
+  }
+  return result
+}
+
+/** 结果树节点（n-tree 数据；treeKey 口径同 resource-browser：普通节点 = fullPath） */
+export type SearchTreeNode = {
+  name: string
+  fullPath: string
+  treeKey: string
+  isRoot: boolean
+  isLeaf: boolean
+  /** 命中节点（高亮命中片段） */
+  isSearchHit?: boolean
+  /** 仅作为命中祖先的容器节点 */
+  isSearchAncestor?: boolean
+  /** 仅容器节点带（见 buildSearchTree） */
+  children?: SearchTreeNode[]
+}
+
+/**
+ * 扁平命中 → 结果树：资源根 → 命中节点的祖先链 → 命中节点。
+ * 命中须按层产出（searchSnapshot 即 BFS）：浅层在前，同层内直接命中排在"仅作容器"的祖先前。
+ * 容器节点自带 children 数组（只装通向命中的路径）——naive-ui 对"在展开键里且 isLeaf:false
+ * 又没有 children"的节点会自动触发 on-load，把全部真实子目录都拉出来。
+ * toDisplayPath：资源根的展示路径（设置里的原始字符串），用作根节点的 fullPath/treeKey/标签。
+ */
+export function buildSearchTree(
+  hits: TreeSearchHit[],
+  toDisplayPath: (fullPath: string) => string = (p) => p
+): { data: SearchTreeNode[]; containers: string[] } {
+  const data: SearchTreeNode[] = []
+  const byPath = new Map<string, SearchTreeNode>()
+  const containers = new Set<string>()
+  for (const hit of hits) {
+    let siblings = data
+    hit.ancestors.forEach((anc, depth) => {
+      const isRoot = depth === 0
+      const fullPath = isRoot ? toDisplayPath(anc.fullPath) : anc.fullPath
+      let node = byPath.get(fullPath)
+      if (!node) {
+        node = {
+          name: isRoot ? fullPath : anc.name,
+          fullPath,
+          treeKey: fullPath,
+          isRoot,
+          isLeaf: false,
+          isSearchAncestor: true,
+          children: []
+        }
+        byPath.set(fullPath, node)
+        siblings.push(node)
+      }
+      // 自身命中、又是更深命中的祖先：补上容器 children
+      const children = (node.children ??= [])
+      containers.add(fullPath)
+      siblings = children
+    })
+    const existing = byPath.get(hit.fullPath)
+    if (existing) {
+      // 该节点已作为更深命中的祖先容器建过：标为命中（高亮），保留其容器 children
+      existing.isSearchHit = true
+      existing.isSearchAncestor = false
+    } else {
+      const node: SearchTreeNode = {
+        name: hit.name,
+        fullPath: hit.fullPath,
+        treeKey: hit.fullPath,
+        isRoot: false,
+        isLeaf: hit.isLeaf,
+        isSearchHit: true
+      }
+      byPath.set(hit.fullPath, node)
+      siblings.push(node)
+    }
+  }
+  return { data, containers: [...containers] }
+}
+
 /** 树变更通知 → 重取快照 + 失效对应 moduleTreeCache（不热替换已打开的树） */
 let bridgeReady = false
 function initTreeCacheBridge(): void {
@@ -159,8 +332,8 @@ function initTreeCacheBridge(): void {
   window.treeCache.onUpdated(async (namespace) => {
     try {
       const snapshot = await window.treeCache.get(namespace)
-      if (snapshot) snapshotStore.set(namespace, hydrateSnapshot(snapshot))
-      else snapshotStore.delete(namespace)
+      if (snapshot) setSnapshot(namespace, hydrateSnapshot(snapshot))
+      else removeSnapshot(namespace)
     } catch (e) {
       console.warn('[FullTree] 重取树快照失败:', e)
     }
@@ -193,7 +366,7 @@ export function ensureSnapshot(namespace: string, roots: string[]): Promise<void
     try {
       const loaded = await window.treeCache.load(namespace, clean)
       if (loaded) {
-        snapshotStore.set(namespace, hydrateSnapshot(loaded))
+        setSnapshot(namespace, hydrateSnapshot(loaded))
         return
       }
       void window.treeCache.refresh(namespace, clean).catch(() => {})
