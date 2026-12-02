@@ -33,9 +33,20 @@ const VIDEO_EXTENSIONS = [
     '.ogv'
 ]
 
-/** 与 media.sortFiles 名称排序一致的 Natural Sort */
+/** 与 media.sortFiles 名称排序一致的 Natural Sort（仅用于文件序=封面首图选择） */
 const naturalCompare = (a: string, b: string) =>
     a.localeCompare(b, 'zh-CN', { numeric: true, sensitivity: 'base' })
+
+/**
+ * 目录显示序：复刻旧实时链路（NTFS readdir / fast-glob）的感知顺序——
+ * 大小写折叠后按码位比较。中文按码位（非拼音），数字按字符（非数值，12x<3x）。
+ * 勿换 naturalCompare（zh-CN collation 会把中文排成拼音序，用户感知大变）。
+ */
+const ntfsCompare = (a: string, b: string) => {
+    const fa = a.toUpperCase()
+    const fb = b.toUpperCase()
+    return fa < fb ? -1 : fa > fb ? 1 : 0
+}
 
 /** extName → contentType（镜像 determineMediaType；fileExts 为带点的全小写扩展名，无扩展名为 ''） */
 function determineContentType(fileExts: string[]): string {
@@ -143,7 +154,7 @@ interface DirEntries {
     fileNames: string[]
 }
 
-/** readdir 一次：目录名 + 文件扩展名/名称（都按自然序：目录供 childPaths、文件供封面取首图） */
+/** readdir 一次：目录名 + 文件扩展名/名称（目录按 NTFS 显示序、文件按自然序供封面取首图） */
 async function readDirEntries(dirPath: string): Promise<DirEntries> {
     const items = await fsp.readdir(dirPath, { withFileTypes: true })
     const dirNames: string[] = []
@@ -155,7 +166,7 @@ async function readDirEntries(dirPath: string): Promise<DirEntries> {
             files.push({ name: item.name, ext: path.extname(item.name).toLowerCase() })
         }
     }
-    dirNames.sort(naturalCompare)
+    dirNames.sort(ntfsCompare)
     files.sort((a, b) => naturalCompare(a.name, b.name))
     return { dirNames, fileExts: files.map((f) => f.ext), fileNames: files.map((f) => f.name) }
 }
@@ -314,7 +325,7 @@ function hydrate(snapshot: TreeSnapshotData, namespace: string, userDataDir: str
         if (nodes.has(parent)) nodes.get(parent)!.childPaths.push(node.fullPath)
     }
     for (const node of nodes.values()) {
-        node.childPaths.sort(naturalCompare)
+        node.childPaths.sort(ntfsCompare)
     }
     return tree
 }

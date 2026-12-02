@@ -36,8 +36,16 @@ const parentName = (p: string) => {
   const idx = Math.max(n.lastIndexOf('\\'), n.lastIndexOf('/'))
   return idx > 0 ? n.slice(0, idx) : ''
 }
-const naturalCompare = (a: string, b: string) =>
-  a.localeCompare(b, 'zh-CN', { numeric: true, sensitivity: 'base' })
+/**
+ * 目录显示序：与主进程 tree-cache.ts 的 ntfsCompare 保持一致——
+ * 复刻旧实时链路（NTFS readdir / fast-glob）感知顺序（大小写折叠+码位：
+ * 中文按码位非拼音、数字按字符非数值），勿换 zh-CN 自然序（拼音序用户感知大变）。
+ */
+const ntfsCompare = (a: string, b: string) => {
+  const fa = a.toUpperCase()
+  const fb = b.toUpperCase()
+  return fa < fb ? -1 : fa > fb ? 1 : 0
+}
 
 // ===== 快照持有（侧栏树 provideTree 的数据源） =====
 
@@ -68,7 +76,7 @@ function hydrateSnapshot(snapshot: TreeSnapshotData): SnapshotEntry {
     if (list) list.push(fullPath)
     else childrenMap.set(parent, [fullPath])
   }
-  for (const list of childrenMap.values()) list.sort(naturalCompare)
+  for (const list of childrenMap.values()) list.sort(ntfsCompare)
   return { roots: snapshot.roots.map(normPath), meta, childrenMap }
 }
 
@@ -150,7 +158,7 @@ function buildFromSnapshot(
     if (list) list.push(fullPath)
     else childrenMap.set(parent, [fullPath])
   }
-  for (const list of childrenMap.values()) list.sort(naturalCompare)
+  for (const list of childrenMap.values()) list.sort(ntfsCompare)
 
   const buildNode = (fullPath: string, name: string, isRoot: boolean): FullTreeNode => {
     const childPaths = childrenMap.get(fullPath) || []
