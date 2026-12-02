@@ -102,12 +102,26 @@ export function getSnapshotChildren(
       const m = entry.meta.get(cp)
       if (!m) continue
       if (noLeaf && m.l) continue // 书架口径：过滤叶子（与 getFolderTree(noLeaf) 一致）
-      out.push({ name: m.n, fullPath: cp, isLeaf: m.l })
+      // 书架口径的"显示叶"：自身非叶但子目录全是叶子（过滤后无可展开层）→ 标 isLeaf，
+      // 免得 treemate 按显式 isLeaf:false 给它显示展开箭头（点了也只展开出空）。
+      // 实时链路无全树信息判不了此项，属快照链路独有的预判。
+      const displayLeaf = noLeaf ? !hasExpandableChild(entry, cp) : m.l
+      out.push({ name: m.n, fullPath: cp, isLeaf: displayLeaf })
     }
     return out
   }
   // 目录在快照中但无子目录（叶子）→ 空数组；完全不在快照中 → null 走回退
   return entry.meta.has(p) ? [] : null
+}
+
+/** 目录的子目录里是否还有非叶（书架口径下还有可展开的层） */
+function hasExpandableChild(entry: SnapshotEntry, dirPath: string): boolean {
+  const children = entry.childrenMap.get(dirPath)
+  if (!children) return false
+  return children.some((cp) => {
+    const m = entry.meta.get(cp)
+    return !!m && !m.l
+  })
 }
 
 /** 树变更通知 → 重取快照 + 失效对应 moduleTreeCache（不热替换已打开的树） */
