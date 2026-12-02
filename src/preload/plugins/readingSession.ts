@@ -222,6 +222,7 @@ const getStatsHourly = async (): Promise<statsHourly[]> => {
 
 export type statsWork = {
     title: string
+    full_path: string
     module: string
     seconds: number
     sessions: number

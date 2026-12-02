@@ -47,6 +47,7 @@
             class="bar-col"
             :title="`${d.date.slice(5)} · ${fmtDuration(d.seconds)}${d.works ? ` · ${d.works} 部作品` : ''}`"
           >
+            <span v-if="d.seconds > 0" class="bar-value">{{ fmtShort(d.seconds) }}</span>
             <div
               class="bar"
               :class="{ faint: d.seconds === 0 }"
@@ -74,6 +75,7 @@
               class="bar-col"
               :title="`${h.hour}:00 – ${h.hour + 1}:00 · ${fmtDuration(h.seconds)}`"
             >
+              <span v-if="h.seconds > 0" class="bar-value">{{ fmtShort(h.seconds) }}</span>
               <div
                 class="bar"
                 :class="{ faint: h.seconds === 0 }"
@@ -130,7 +132,7 @@
         <div v-else class="rank-list">
           <div v-for="(w, i) in sortedWorks" :key="w.title + i" class="rank-row">
             <span class="rank-no" :class="{ top3: i < 3 }">{{ i + 1 }}</span>
-            <span class="rank-title" :title="w.title">{{ w.title }}</span>
+            <span class="rank-title" :title="displayTitle(w)">{{ displayTitle(w) }}</span>
             <span class="rank-module" :style="{ color: moduleColor(w.module, 'dot') }">{{
               moduleName(w.module)
             }}</span>
@@ -168,6 +170,7 @@
                 class="bar-col"
                 :title="`${r.star} 星 · ${r.count} 部`"
               >
+                <span v-if="r.count > 0" class="bar-value">{{ r.count }}</span>
                 <div
                   class="bar alt"
                   :class="{ faint: r.count === 0 }"
@@ -187,6 +190,7 @@
                 class="bar-col"
                 :title="`${m.month} · ${m.count} 部`"
               >
+                <span v-if="m.count > 0" class="bar-value">{{ m.count }}</span>
                 <div
                   class="bar alt"
                   :class="{ faint: m.count === 0 }"
@@ -262,6 +266,13 @@ function fmtDuration(seconds: number, compact = false): string {
   if (h === 0) return `${m}分钟`
   if (m === 0) return `${h}小时`
   return `${h}小时${m}分`
+}
+/** 柱顶标值用的紧凑时长：<1h 显示"45分"，≥1h 显示"1.5时"（≥10h 取整） */
+function fmtShort(seconds: number): string {
+  if (seconds < 60) return `${Math.round(seconds)}秒`
+  if (seconds < 3600) return `${Math.round(seconds / 60)}分`
+  const h = seconds / 3600
+  return `${h >= 10 ? Math.round(h) : h.toFixed(1)}时`
 }
 function fmtNumber(n: number): string {
   return n >= 10000 ? `${(n / 10000).toFixed(1)}万` : String(n)
@@ -377,6 +388,16 @@ const sortedWorks = computed(() => {
 const workMax = computed(() =>
   Math.max(1, ...sortedWorks.value.map((w) => w[topMetric.value]))
 )
+/** 排行榜作品名：视频是单文件，光看"第一集.mp4"分不清是哪部，带上一级父文件夹 */
+function displayTitle(w: statsWork): string {
+  const segs = (w.full_path || '').split(/[\\/]+/).filter(Boolean)
+  const last = segs[segs.length - 1]
+  // 仅视频模块且确实是文件（带扩展名）才拼父级；漫画是文件夹，名字本身够辨识
+  if (w.module === 'video' && segs.length >= 2 && /\.[a-z0-9]+$/i.test(last)) {
+    return `${segs[segs.length - 2]}/${last}`
+  }
+  return w.title || last || '(未知作品)'
+}
 function workValue(w: statsWork): number {
   return w[topMetric.value]
 }
@@ -672,10 +693,10 @@ onActivated(loadAll)
   display: flex;
   align-items: flex-end;
   gap: 3px;
-  height: 170px;
+  height: 190px;
 
   &.mini-chart {
-    height: 120px;
+    height: 148px;
   }
 }
 .bar-col {
@@ -708,6 +729,15 @@ onActivated(loadAll)
     background: linear-gradient(180deg, #a78bfa, #8b5cf6);
     box-shadow: 0 0 10px rgba(139, 92, 246, 0.2);
   }
+}
+.bar-value {
+  font-size: 10px;
+  line-height: 1;
+  margin-bottom: 4px;
+  color: var(--ui-accent-text);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
 }
 .bar-label {
   font-size: 10px;

@@ -236,7 +236,7 @@ declare global {
         limit?: number,
         metric?: 'seconds' | 'sessions' | 'pages'
       ) => Promise<
-        Array<{ title: string; module: string; seconds: number; sessions: number; pages: number; lastDate: string }>
+        Array<{ title: string; full_path: string; module: string; seconds: number; sessions: number; pages: number; lastDate: string }>
       >
       getStatsModules: () => Promise<Array<{ module: string; seconds: number; sessions: number; works: number }>>
     }
