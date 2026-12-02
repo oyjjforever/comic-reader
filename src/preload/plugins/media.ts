@@ -1,6 +1,7 @@
 import fs from 'fs'
 import { Input, ALL_FORMATS, FilePathSource } from 'mediabunny'
 import File from './file'
+import treeCache from './treeCache'
 import { FolderInfo, FileInfo, SortOptions } from '@/typings/file'
 
 /**
@@ -127,6 +128,9 @@ async function getFolderTree(
     dirPath: string,
     noLeaf: boolean = false
 ): Promise<FolderInfo[]> {
+    // 快路径：主进程树缓存（内存树，外部变动由 watcher 实时同步）；未命中回退实时扫描
+    const cached = await treeCache.children('', dirPath).catch(() => null)
+    if (cached) return noLeaf ? cached.filter(_ => !_.isLeaf) : cached
     try {
         const tree = await File.getDirectFoldersFromPath(dirPath)
         return noLeaf ? tree.filter(_ => !_.isLeaf) : tree
@@ -165,7 +169,11 @@ async function getFolderListPaginated(
     pageSize: number = 50
 ): Promise<{ folders: FolderInfo[], hasMore: boolean }> {
     try {
-        const allFolders = (await File.getDirectFoldersFromPath(dirPath)).filter(_ => _.isLeaf)
+        // 快路径：树缓存的叶子列表（省掉对目录级上万子节点的逐个 readdir）；未命中回退实时扫描
+        const cachedChildren = await treeCache.children('', dirPath).catch(() => null)
+        const allFolders = cachedChildren
+            ? cachedChildren.filter(_ => _.isLeaf)
+            : (await File.getDirectFoldersFromPath(dirPath)).filter(_ => _.isLeaf)
         const startIndex = page * pageSize
         const endIndex = startIndex + pageSize
         const paginatedFolders = allFolders.slice(startIndex, endIndex)
@@ -193,7 +201,11 @@ async function getFolderListPaginated(
  */
 async function getFolderListBasic(dirPath: string): Promise<BasicFolderInfo[]> {
     try {
-        const folders = (await File.getDirectFoldersFromPath(dirPath)).filter(_ => _.isLeaf)
+        // 快路径：树缓存的叶子列表；未命中回退实时扫描
+        const cachedChildren = await treeCache.children('', dirPath).catch(() => null)
+        const folders = cachedChildren
+            ? cachedChildren.filter(_ => _.isLeaf)
+            : (await File.getDirectFoldersFromPath(dirPath)).filter(_ => _.isLeaf)
         return folders.map(folder => ({
             name: folder.name,
             fullPath: folder.fullPath,
@@ -229,6 +241,32 @@ async function getFolderInfoCached(folderPath: string): Promise<FolderInfo> {
 
     if (cached && (now - cached.timestamp) < CACHE_TTL) {
         return cached.info
+    }
+
+    // 快路径：主进程树缓存的元数据（省掉 getFiles 全列内容）；补一次廉价 stat 取时间戳
+    const hit = await treeCache.lookup('', folderPath).catch(() => null)
+    if (hit) {
+        let createdTime = new Date()
+        let modifiedTime = new Date()
+        try {
+            const stat = await fs.promises.stat(folderPath)
+            createdTime = stat.birthtime
+            modifiedTime = stat.mtime
+        } catch {
+            /* 目录正被移动/删除：返回缓存元数据，上层打开校验会兜底 */
+        }
+        const info: FolderInfo = {
+            name: hit.name,
+            fullPath: folderPath,
+            createdTime,
+            modifiedTime,
+            fileCount: hit.fileCount,
+            isLeaf: hit.isLeaf,
+            contentType: hit.contentType,
+            coverPath: hit.coverPath || undefined
+        }
+        folderInfoCache.set(folderPath, { info, timestamp: now })
+        return info
     }
 
     const info = await getFolderInfo(folderPath)

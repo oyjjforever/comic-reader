@@ -565,6 +565,10 @@ const query = async (keyword?: string) => {
 const debounceQuery = debounce(query, 300)
 const refresh = async () => {
   if (!props.resourcePaths || props.resourcePaths.length === 0) return
+  // 手动刷新兼作树缓存校验兜底：触发主进程全量复扫（后台），快照与缓存随后更新
+  void window.treeCache
+    .refresh(props.namespace, props.resourcePaths.filter(Boolean))
+    .catch(() => {})
   isLoading.value = true
   // 重置网格准备状态
   isGridReady.value = false
@@ -1577,7 +1581,11 @@ const reloadTreeNodeChildren = async (folderPath: string) => {
   const nodes = findNodes(tree.data, false, [])
   if (nodes.length === 0) return
   try {
-    const children = await props.provideTree(folderPath)
+    // 优先走主进程确定性补丁（App 内改名/移动/删除立即生效，不等 watcher 防抖），
+    // 树缓存不可用时回退 provideTree（快照/逐层 IPC）
+    const children =
+      (await window.treeCache.rescanDir(props.namespace, folderPath).catch(() => null)) ||
+      (await props.provideTree(folderPath))
     assignTreeKeys(children)
     for (const node of nodes) node.children = children
   } catch (error: any) {

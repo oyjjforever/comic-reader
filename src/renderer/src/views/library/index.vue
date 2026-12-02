@@ -58,6 +58,7 @@ import { useMediaOpen } from '@renderer/composables/use-media-open'
 import { flyStageEl, flyBookClose, flyDiscClose } from '@renderer/composables/use-media-card'
 import { immersiveCover } from '@renderer/views/reader/reader-state'
 import { useSettingStore } from '@renderer/plugins/store'
+import { ensureSnapshot, getSnapshotChildren } from '@renderer/utils/full-tree'
 
 const route = useRoute()
 const settingStore = useSettingStore()
@@ -84,9 +85,23 @@ const resourcePaths = computed(() =>
 )
 
 // ===== 数据提供者 =====
+// 目录树走主进程缓存快照（library 挂载时后台预热，外部文件变动由 watcher 增量
+// 同步）；快照未就绪（冷启动首帧/缓存不可用）回退逐层 IPC
 const provideTree = async (rootPath: string) => {
+  const snapshotChildren = getSnapshotChildren(namespace.value, rootPath, mode.value === 'book')
+  if (snapshotChildren) return snapshotChildren
   return await window.media.getFolderTree(rootPath, mode.value === 'book')
 }
+
+// 后台预热树缓存：读本地缓存秒回（顺带在主进程启动 watcher）；无缓存触发一次
+// 主进程全量扫描（秒级）。roots/模块变化（设置里改目录、切书架/视频）时重预热
+watch(
+  [namespace, resourcePaths],
+  ([ns, paths]) => {
+    void ensureSnapshot(ns, (paths || []).filter(Boolean))
+  },
+  { immediate: true }
+)
 const provideVideoList = async (folderPath: string) => {
   return await window.media.getFiles(folderPath, undefined, undefined, 'video')
 }

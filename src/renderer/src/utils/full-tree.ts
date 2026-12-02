@@ -1,7 +1,11 @@
 /**
- * 全量目录树共享模块：move-dialog 与「随机打开」共用同一份模块级缓存与构建逻辑，
- * 任一处构建后另一处直接复用；弹窗内新建/删除直接改树对象（引用共享，缓存自动同步）。
- * 构建方式与 move-dialog 原实现一致：递归 getFolderTree（不过滤形态，含最叶节点）逐层拉取。
+ * 全量目录树共享模块：move-dialog 与书架侧栏树（provideTree 快路径）共用。
+ *
+ * 数据来源已统一为主进程树缓存（src/main/services/tree-cache.ts）：一次 IPC 读
+ * 快照（本地文件缓存命中秒回，未命中触发主进程递归扫描），水合成 FullTreeNode
+ * 图放入 moduleTreeCache。moduleTreeCache 仍是引用共享语义——弹窗内就地改
+ * children 的行为依赖它，收到树变更通知时只失效缓存、不热替换已打开的树。
+ * 主进程缓存不可用时（理论兜底）回退旧的渲染进程逐目录递归构建。
  */
 export interface FullTreeNode {
   name: string
@@ -14,13 +18,159 @@ export interface FullTreeNode {
   disabled?: boolean
 }
 
-/** 全量树模块级缓存（key: namespace|资源根列表） */
+/** 全量树模块级缓存（key: namespace|资源根列表；引用共享，勿深拷） */
 export const moduleTreeCache = new Map<string, FullTreeNode[]>()
 
 export const treeCacheKey = (namespace: string, roots: string[]) =>
   `${namespace}|${roots.join('||')}`
 
-export async function buildFullTree(roots: string[]): Promise<FullTreeNode[]> {
+// ===== 路径归一（与主进程 norm 口径一致：统一反斜杠、去尾分隔符） =====
+const normPath = (p: string) => p.replace(/[\\/]+$/, '').replace(/\//g, '\\')
+const baseName = (p: string) => {
+  const n = normPath(p)
+  const idx = Math.max(n.lastIndexOf('\\'), n.lastIndexOf('/'))
+  return idx > 0 ? n.slice(idx + 1) : n
+}
+const parentName = (p: string) => {
+  const n = normPath(p)
+  const idx = Math.max(n.lastIndexOf('\\'), n.lastIndexOf('/'))
+  return idx > 0 ? n.slice(0, idx) : ''
+}
+const naturalCompare = (a: string, b: string) =>
+  a.localeCompare(b, 'zh-CN', { numeric: true, sensitivity: 'base' })
+
+// ===== 快照持有（侧栏树 provideTree 的数据源） =====
+
+interface SnapshotEntry {
+  roots: string[]
+  /** fullPath → 名称 / isLeaf */
+  meta: Map<string, { n: string; l: boolean }>
+  /** 目录 → 子目录 fullPath 列表（自然序） */
+  childrenMap: Map<string, string[]>
+}
+
+const snapshotStore = new Map<string, SnapshotEntry>()
+
+type TreeSnapshotData = NonNullable<
+  Awaited<ReturnType<typeof window.treeCache.load>>
+>
+
+function hydrateSnapshot(snapshot: TreeSnapshotData): SnapshotEntry {
+  const meta = new Map<string, { n: string; l: boolean }>()
+  const childrenMap = new Map<string, string[]>()
+  for (const s of snapshot.nodes) {
+    meta.set(normPath(s.p), { n: s.n, l: !!s.l })
+  }
+  for (const fullPath of meta.keys()) {
+    const parent = parentName(fullPath)
+    if (!meta.has(parent)) continue // 根的父级在树外
+    const list = childrenMap.get(parent)
+    if (list) list.push(fullPath)
+    else childrenMap.set(parent, [fullPath])
+  }
+  for (const list of childrenMap.values()) list.sort(naturalCompare)
+  return { roots: snapshot.roots.map(normPath), meta, childrenMap }
+}
+
+/**
+ * 侧栏树快路径：目录的子目录列表（FolderInfo 形状）。
+ * 快照未就绪或目录不在快照内返回 null，调用方回退逐层 IPC。
+ */
+export function getSnapshotChildren(
+  namespace: string,
+  dirPath: string,
+  noLeaf: boolean
+): Array<{ name: string; fullPath: string; isLeaf: boolean }> | null {
+  const entry = snapshotStore.get(namespace)
+  if (!entry) return null
+  const p = normPath(dirPath)
+  const childPaths = entry.childrenMap.get(p)
+  if (childPaths) {
+    const out: Array<{ name: string; fullPath: string; isLeaf: boolean }> = []
+    for (const cp of childPaths) {
+      const m = entry.meta.get(cp)
+      if (!m) continue
+      if (noLeaf && m.l) continue // 书架口径：过滤叶子（与 getFolderTree(noLeaf) 一致）
+      out.push({ name: m.n, fullPath: cp, isLeaf: m.l })
+    }
+    return out
+  }
+  // 目录在快照中但无子目录（叶子）→ 空数组；完全不在快照中 → null 走回退
+  return entry.meta.has(p) ? [] : null
+}
+
+/** 树变更通知 → 重取快照 + 失效对应 moduleTreeCache（不热替换已打开的树） */
+let bridgeReady = false
+function initTreeCacheBridge(): void {
+  if (bridgeReady) return
+  bridgeReady = true
+  window.treeCache.onUpdated(async (namespace) => {
+    try {
+      const snapshot = await window.treeCache.get(namespace)
+      if (snapshot) snapshotStore.set(namespace, hydrateSnapshot(snapshot))
+      else snapshotStore.delete(namespace)
+    } catch (e) {
+      console.warn('[FullTree] 重取树快照失败:', e)
+    }
+    for (const key of [...moduleTreeCache.keys()]) {
+      if (key.startsWith(`${namespace}|`)) moduleTreeCache.delete(key)
+    }
+  })
+}
+initTreeCacheBridge()
+
+/**
+ * 后台预热：进书架时调用。缓存文件命中直接水合快照并启动主进程 watcher；
+ * 未命中触发一次主进程全量扫描（秒级，后台静默）。
+ */
+export async function ensureSnapshot(namespace: string, roots: string[]): Promise<void> {
+  const clean = roots.filter(Boolean)
+  if (clean.length === 0) return
+  try {
+    const loaded = await window.treeCache.load(namespace, clean)
+    const snapshot = loaded || (await window.treeCache.refresh(namespace, clean))
+    if (snapshot) snapshotStore.set(namespace, hydrateSnapshot(snapshot))
+  } catch (e) {
+    console.warn('[FullTree] 树缓存预热失败（侧栏/网格走原实时链路）:', e)
+  }
+}
+
+/** 快照 → FullTreeNode 图（含叶子节点，move-dialog 口径） */
+function buildFromSnapshot(
+  snapshot: TreeSnapshotData,
+  roots: string[]
+): FullTreeNode[] {
+  const meta = new Map<string, { n: string; l: boolean }>()
+  const childrenMap = new Map<string, string[]>()
+  for (const s of snapshot.nodes) meta.set(normPath(s.p), { n: s.n, l: !!s.l })
+  for (const fullPath of meta.keys()) {
+    const parent = parentName(fullPath)
+    if (!meta.has(parent)) continue
+    const list = childrenMap.get(parent)
+    if (list) list.push(fullPath)
+    else childrenMap.set(parent, [fullPath])
+  }
+  for (const list of childrenMap.values()) list.sort(naturalCompare)
+
+  const buildNode = (fullPath: string, name: string, isRoot: boolean): FullTreeNode => {
+    const childPaths = childrenMap.get(fullPath) || []
+    const children = childPaths.map((cp) => {
+      const m = meta.get(cp)
+      return buildNode(cp, m?.n || baseName(cp), false)
+    })
+    return {
+      name,
+      fullPath,
+      isRoot,
+      isLeaf: children.length === 0,
+      children
+    }
+  }
+  return roots.map((r) => buildNode(normPath(r), baseName(r), true))
+}
+
+/** 旧链路兜底：渲染进程逐目录递归（主进程缓存不可用时才走） */
+async function buildFullTreeLegacy(roots: string[]): Promise<FullTreeNode[]> {
   const buildNode = async (path: string, name?: string, isRoot = false): Promise<FullTreeNode> => {
     let folders: any[] = []
     try {
@@ -28,9 +178,7 @@ export async function buildFullTree(roots: string[]): Promise<FullTreeNode[]> {
     } catch {
       /* 单个分支失败跳过 */
     }
-    const children = await Promise.all(
-      folders.map((c: any) => buildNode(c.fullPath, c.name))
-    )
+    const children = await Promise.all(folders.map((c: any) => buildNode(c.fullPath, c.name)))
     return {
       name: name ?? path,
       fullPath: path,
@@ -40,4 +188,24 @@ export async function buildFullTree(roots: string[]): Promise<FullTreeNode[]> {
     }
   }
   return Promise.all(roots.map((p) => buildNode(p, p, true)))
+}
+
+/**
+ * 构建全量目录树（含叶子）：主进程缓存 load → refresh → 渲染进程递归兜底。
+ * 调用方（move-dialog）拿到后放入 moduleTreeCache，引用共享。
+ */
+export async function buildFullTree(namespace: string, roots: string[]): Promise<FullTreeNode[]> {
+  const clean = roots.filter(Boolean)
+  if (clean.length === 0) return []
+  try {
+    let snapshot = await window.treeCache.load(namespace, clean)
+    if (!snapshot) snapshot = await window.treeCache.refresh(namespace, clean)
+    if (snapshot) {
+      snapshotStore.set(namespace, hydrateSnapshot(snapshot))
+      return buildFromSnapshot(snapshot, clean)
+    }
+  } catch (e) {
+    console.warn('[FullTree] 主进程树缓存不可用，回退渲染进程递归构建:', e)
+  }
+  return buildFullTreeLegacy(clean)
 }

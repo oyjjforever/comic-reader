@@ -197,7 +197,7 @@ const decorateDisabled = (nodes: FullTreeNode[]) => {
 const buildFullTree = async () => {
   loading.value = true
   try {
-    const tree = await buildSharedFullTree(rootPaths.value)
+    const tree = await buildSharedFullTree(props.namespace, rootPaths.value)
     decorateDisabled(tree)
     fullTree.value = tree
     moduleTreeCache.set(cacheKey.value, tree)

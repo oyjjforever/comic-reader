@@ -30,6 +30,7 @@ import {
 } from '../utils/update'
 import { getServerInstance } from '../server/index'
 import { getDiscoveryInstance } from '../server/discovery'
+import * as treeCache from './services/tree-cache'
 import {
   getAllModels,
   downloadModel,
@@ -463,6 +464,29 @@ app.whenReady().then(async () => {
     server.setVideoResourcePaths(videoResourcePaths)
     return { success: true }
   })
+
+  // ========== 目录树缓存：主进程扫描 + 文件缓存 + watcher 实时增量 ==========
+  treeCache.setNotifier((namespace) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('tree-cache:updated', namespace)
+    }
+  })
+  ipcMain.handle('tree-cache:load', (_event, namespace: string, roots: string[]) =>
+    treeCache.load(namespace, roots)
+  )
+  ipcMain.handle('tree-cache:refresh', (_event, namespace: string, roots: string[]) =>
+    treeCache.refresh(namespace, roots)
+  )
+  ipcMain.handle('tree-cache:get', (_event, namespace: string) => treeCache.get(namespace))
+  ipcMain.handle('tree-cache:rescan-dir', (_event, namespace: string, dirPath: string) =>
+    treeCache.rescanDir(namespace, dirPath)
+  )
+  ipcMain.handle('tree-cache:children', (_event, namespace: string, dirPath: string) =>
+    treeCache.getChildren(namespace, dirPath)
+  )
+  ipcMain.handle('tree-cache:lookup', (_event, namespace: string, fullPath: string) =>
+    treeCache.lookup(namespace, fullPath)
+  )
   // 提供手动检查的 IPC
   ipcMain.handle('update:check', async () => {
     return checkUpdate(mainWindow)
@@ -1456,6 +1480,8 @@ app.on('before-quit', () => {
   isQuitting = true
   // 退出时逐窗关闭，挂起自动宫格重排避免剩余窗口被来回搬动
   suspendWindowTiler()
+  // 目录树缓存：落盘脏数据 + 关 watcher
+  treeCache.shutdown()
 })
 
 app.on('activate', function () {

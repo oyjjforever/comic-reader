@@ -19,6 +19,7 @@ import fourkhd from './plugins/downloader/4khd'
 import specialAttention from './plugins/special-attention'
 import browseHistory from './plugins/browseHistory'
 import readingSession from './plugins/readingSession'
+import treeCache from './plugins/treeCache'
 import downloadHistory from './plugins/downloadHistory'
 import databaseBackup from './plugins/databaseBackup'
 import subtitle from './plugins/subtitle'
@@ -112,6 +113,7 @@ if (process.contextIsolated) {
     contextBridge.exposeInMainWorld('specialAttention', specialAttention)
     contextBridge.exposeInMainWorld('browseHistory', browseHistory)
     contextBridge.exposeInMainWorld('readingSession', readingSession)
+    contextBridge.exposeInMainWorld('treeCache', treeCache)
     contextBridge.exposeInMainWorld('downloadHistory', downloadHistory)
     contextBridge.exposeInMainWorld('databaseBackup', databaseBackup)
     contextBridge.exposeInMainWorld('server', server)

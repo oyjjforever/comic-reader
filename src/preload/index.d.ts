@@ -247,6 +247,52 @@ declare global {
       clearDownloadHistory: (module?: string) => Promise<boolean>
       cleanupOldDownloadHistory: (maxCount?: number) => Promise<void>
     }
+    treeCache: {
+      load: (namespace: string, roots: string[]) => Promise<{
+        version: number
+        namespace: string
+        roots: string[]
+        builtAt: string
+        nodes: Array<{ p: string; n: string; l: number; m: number; f: number; c: string | null; ct: string }>
+      } | null>
+      refresh: (namespace: string, roots: string[]) => Promise<{
+        version: number
+        namespace: string
+        roots: string[]
+        builtAt: string
+        nodes: Array<{ p: string; n: string; l: number; m: number; f: number; c: string | null; ct: string }>
+      } | null>
+      get: (namespace: string) => Promise<{
+        version: number
+        namespace: string
+        roots: string[]
+        builtAt: string
+        nodes: Array<{ p: string; n: string; l: number; m: number; f: number; c: string | null; ct: string }>
+      } | null>
+      rescanDir: (
+        namespace: string,
+        dirPath: string
+      ) => Promise<
+        Array<{ name: string; fullPath: string; isLeaf: boolean; fileCount: number; coverPath?: string; contentType: string }> | null
+      >
+      children: (
+        namespace: string,
+        dirPath: string
+      ) => Promise<
+        Array<{ name: string; fullPath: string; isLeaf: boolean; fileCount: number; coverPath?: string; contentType: string }> | null
+      >
+      lookup: (
+        namespace: string,
+        fullPath: string
+      ) => Promise<{
+        name: string
+        isLeaf: boolean
+        fileCount: number
+        coverPath: string | null
+        contentType: string
+      } | null>
+      onUpdated: (callback: (namespace: string) => void) => () => void
+    }
     server: {
       status: () => Promise<{ running: boolean; port: number }>
       start: () => Promise<{ success: boolean; port?: number; error?: string }>
