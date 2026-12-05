@@ -47,12 +47,13 @@
             class="bar-col"
             :title="`${d.date.slice(5)} · ${fmtDuration(d.seconds)}${d.works ? ` · ${d.works} 部作品` : ''}`"
           >
-            <span v-if="d.seconds > 0" class="bar-value">{{ fmtShort(d.seconds) }}</span>
             <div
               class="bar"
               :class="{ faint: d.seconds === 0 }"
               :style="{ height: barHeight(d.seconds, dailyMax.seconds) }"
-            ></div>
+            >
+              <span v-if="d.seconds > 0" class="bar-value">{{ fmtShort(d.seconds) }}</span>
+            </div>
             <span v-if="d.date.endsWith('-01') || d.date === today" class="bar-label">{{
               d.date.slice(5)
             }}</span>
@@ -75,12 +76,13 @@
               class="bar-col"
               :title="`${h.hour}:00 – ${h.hour + 1}:00 · ${fmtDuration(h.seconds)}`"
             >
-              <span v-if="h.seconds > 0" class="bar-value">{{ fmtShort(h.seconds) }}</span>
               <div
                 class="bar"
                 :class="{ faint: h.seconds === 0 }"
                 :style="{ height: barHeight(h.seconds, hourMax) }"
-              ></div>
+              >
+                <span v-if="h.seconds > 0" class="bar-value">{{ fmtShort(h.seconds) }}</span>
+              </div>
               <span v-if="h.hour % 3 === 0" class="bar-label">{{ h.hour }}</span>
               <span v-else class="bar-label ghost">&nbsp;</span>
             </div>
@@ -170,12 +172,13 @@
                 class="bar-col"
                 :title="`${r.star} 星 · ${r.count} 部`"
               >
-                <span v-if="r.count > 0" class="bar-value">{{ r.count }}</span>
                 <div
                   class="bar alt"
                   :class="{ faint: r.count === 0 }"
                   :style="{ height: barHeight(r.count, ratingMax) }"
-                ></div>
+                >
+                  <span v-if="r.count > 0" class="bar-value">{{ r.count }}</span>
+                </div>
                 <span class="bar-label">{{ r.star }}</span>
               </div>
             </div>
@@ -190,12 +193,13 @@
                 class="bar-col"
                 :title="`${m.month} · ${m.count} 部`"
               >
-                <span v-if="m.count > 0" class="bar-value">{{ m.count }}</span>
                 <div
                   class="bar alt"
                   :class="{ faint: m.count === 0 }"
                   :style="{ height: barHeight(m.count, downloadMax) }"
-                ></div>
+                >
+                  <span v-if="m.count > 0" class="bar-value">{{ m.count }}</span>
+                </div>
                 <span v-if="m.month.endsWith('-01')" class="bar-label">{{ m.month.slice(2) }}</span>
                 <span v-else class="bar-label ghost">&nbsp;</span>
               </div>
@@ -717,7 +721,7 @@ onActivated(loadAll)
 .bar-col {
   flex: 1;
   min-width: 0;
-  // 三行网格：柱顶数值 / 柱子轨道 / 日期。柱高的百分比只相对中间轨道——
+  // 三行网格：柱顶数值的预留位 / 柱子轨道 / 日期。柱高的百分比只相对中间轨道——
   // 之前柱子与两个标签同处一根纵向 flex，最高的几根会被标签挤掉一截而变成同一高度
   display: grid;
   grid-template-rows: 14px 1fr auto;
@@ -727,6 +731,7 @@ onActivated(loadAll)
 .bar {
   grid-row: 2;
   align-self: end;
+  position: relative; // 柱顶数值以柱子为定位基准
   width: 100%;
   max-width: 26px;
   min-height: 2px;
@@ -749,7 +754,11 @@ onActivated(loadAll)
   }
 }
 .bar-value {
-  grid-row: 1;
+  // 挂在柱顶正上方、随柱高移动；最高柱的数值落在网格第一行预留的 14px 里
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  transform: translateX(-50%);
   font-size: 10px;
   line-height: 1;
   margin-bottom: 4px;
