@@ -115,7 +115,7 @@
       <!-- Top 作品榜 -->
       <div class="panel">
         <div class="panel-head">
-          <h2 class="panel-title">作品排行 Top {{ sortedWorks.length || 10 }}</h2>
+          <h2 class="panel-title">作品排行 Top {{ sortedWorks.length || TOP_WORKS }}</h2>
           <div class="seg">
             <button
               v-for="m in metricOptions"
@@ -224,7 +224,7 @@
 </template>
 
 <script lang="ts" setup name="stats">
-import { ref, computed, onActivated } from 'vue'
+import { ref, computed, watch, onActivated } from 'vue'
 import type {
   statsOverview,
   statsDaily,
@@ -374,12 +374,24 @@ function pct(part: number, total: number): string {
   return ((part / total) * 100).toFixed(part / total >= 0.1 ? 0 : 1)
 }
 
-// ===== Top 作品榜（客户端切口径，不重查） =====
+// ===== Top 作品榜 =====
+// 每种口径各取各的 Top N：次数 / 翻页的前十与时长的前十不是同一批作品，
+// 只在时长前十里重排会漏掉"开过很多次但每次很短"的作品
+const TOP_WORKS = 10
 const metricOptions = [
   { key: 'seconds' as const, label: '按时长' },
   { key: 'sessions' as const, label: '按次数' },
   { key: 'pages' as const, label: '按翻页' }
 ]
+let topWorksRequest = 0 // 快速切换口径时丢弃先发出但后返回的旧请求
+const loadTopWorks = async () => {
+  const request = ++topWorksRequest
+  const rows = await window.readingSession.getStatsTopWorks(TOP_WORKS, topMetric.value)
+  if (request === topWorksRequest) works.value = rows
+}
+watch(topMetric, () => {
+  void loadTopWorks()
+})
 const sortedWorks = computed(() => {
   const list = [...works.value]
   list.sort((a, b) => b[topMetric.value] - a[topMetric.value])
@@ -414,11 +426,12 @@ const downloadMax = computed(() => Math.max(1, ...monthlyDownloads.value.map((m)
 async function loadAll() {
   loading.value = true
   try {
-    const [o, d, h, w, m, favs, tagRows, ratingBook, ratingVideo, downloadMonths] = await Promise.all([
+    // 第 4 项是 loadTopWorks()：排行结果由它自己写入 works（切换口径也走它）
+    const [o, d, h, , m, favs, tagRows, ratingBook, ratingVideo, downloadMonths] = await Promise.all([
       window.readingSession.getStatsOverview(),
       window.readingSession.getStatsDaily(30),
       window.readingSession.getStatsHourly(),
-      window.readingSession.getStatsTopWorks(10),
+      loadTopWorks(),
       window.readingSession.getStatsModules(),
       window.favorite.getFavorites('id DESC', '').catch((): any[] => []),
       window.tag.getTags().catch((): any[] => []),
@@ -429,7 +442,6 @@ async function loadAll() {
     overview.value = o
     daily.value = d
     hourly.value = h
-    works.value = w
     modules.value = m
 
     // ---- P0 聚合（数据量小，直接前端算） ----
@@ -466,13 +478,17 @@ async function loadAll() {
     // 总数取近 12 个月合计，与图表同口径
     lib.value.downloadCount = monthlyDownloads.value.reduce((s, x) => s + x.count, 0)
 
-    // 收藏与标签
-    lib.value.favCount = (favs as any[]).length
+    // 收藏与标签。特别关注（收藏的 module、标签的 namespace 为 attention）与作品库共用
+    // 同两张表，但记的是关注的作者，不属于"作品库概览"，不计入
+    const workFavs = (favs as any[]).filter((f) => f.module !== 'attention')
+    lib.value.favCount = workFavs.length
     const idToLabel = new Map<number, string>()
-    for (const t of tagRows as any[]) idToLabel.set(t.id, t.label)
-    lib.value.tagCount = (tagRows as any[]).length
+    for (const t of tagRows as any[]) {
+      if (t.namespace !== 'attention') idToLabel.set(t.id, t.label)
+    }
+    lib.value.tagCount = idToLabel.size
     const tagCounter = new Map<number, number>()
-    for (const f of favs as any[]) {
+    for (const f of workFavs) {
       for (const id of String(f.tags || '')
         .split(',')
         .map((x) => x.trim())
@@ -701,13 +717,16 @@ onActivated(loadAll)
 .bar-col {
   flex: 1;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
+  // 三行网格：柱顶数值 / 柱子轨道 / 日期。柱高的百分比只相对中间轨道——
+  // 之前柱子与两个标签同处一根纵向 flex，最高的几根会被标签挤掉一截而变成同一高度
+  display: grid;
+  grid-template-rows: 14px 1fr auto;
+  justify-items: center;
   height: 100%;
-  justify-content: flex-end;
 }
 .bar {
+  grid-row: 2;
+  align-self: end;
   width: 100%;
   max-width: 26px;
   min-height: 2px;
@@ -730,6 +749,7 @@ onActivated(loadAll)
   }
 }
 .bar-value {
+  grid-row: 1;
   font-size: 10px;
   line-height: 1;
   margin-bottom: 4px;
@@ -739,6 +759,7 @@ onActivated(loadAll)
   pointer-events: none;
 }
 .bar-label {
+  grid-row: 3;
   font-size: 10px;
   color: var(--ui-text-3);
   margin-top: 6px;
