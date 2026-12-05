@@ -120,6 +120,19 @@ const createTable = async () => {
         )
     `)
 
+    // 下载按月累计表（统计页"近 12 个月下载完成"的数据源），month 为本地月份 YYYY-MM。
+    // download_history 是"最近下载"列表的数据源：会按设置裁剪最旧的记录，也能被整表清空，
+    // 拿它做统计总数恒等于条数上限，故另记这张不裁剪、不随列表增删的累计表。
+    // 读写逻辑见 downloadHistory.ts。
+    db?.exec(`
+        CREATE TABLE IF NOT EXISTS download_monthly_stats (
+            month TEXT NOT NULL,
+            module TEXT NOT NULL,
+            count INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (month, module)
+        )
+    `)
+
     // 创建番茄短剧书架表
     db?.exec(`
         CREATE TABLE IF NOT EXISTS fanqie_shelf (

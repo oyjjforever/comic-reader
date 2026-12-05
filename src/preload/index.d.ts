@@ -243,6 +243,7 @@ declare global {
     downloadHistory: {
       addDownloadHistory: (fullPath: string, module: string) => Promise<boolean>
       getDownloadHistory: (limit?: number, module?: string) => Promise<any[]>
+      getDownloadMonthlyStats: () => Promise<Array<{ month: string; count: number }>>
       deleteDownloadHistory: (id: number) => Promise<boolean>
       clearDownloadHistory: (module?: string) => Promise<boolean>
       cleanupOldDownloadHistory: (maxCount?: number) => Promise<void>

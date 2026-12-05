@@ -155,8 +155,8 @@
         <div class="panel-head">
           <h2 class="panel-title">作品库概览</h2>
           <span class="panel-hint">
-            收藏 {{ lib.favCount }} · 标签 {{ lib.tagCount }} · 评分 {{ lib.ratingCount }} 条 · 下载完成
-            {{ lib.downloadCount }} 部
+            收藏 {{ lib.favCount }} · 标签 {{ lib.tagCount }} · 评分 {{ lib.ratingCount }} 条 · 近 12
+            个月下载完成 {{ lib.downloadCount }} 部
           </span>
         </div>
         <div class="library-grid">
@@ -245,7 +245,7 @@ const works = ref<statsWork[]>([])
 const modules = ref<statsModule[]>([])
 const topMetric = ref<'seconds' | 'sessions' | 'pages'>('seconds')
 
-// P0：现有表（favorites / tags / ratings / download_history）聚合出的库概览
+// P0：现有表（favorites / tags / ratings / download_monthly_stats）聚合出的库概览
 const lib = ref({
   favCount: 0,
   tagCount: 0,
@@ -414,7 +414,7 @@ const downloadMax = computed(() => Math.max(1, ...monthlyDownloads.value.map((m)
 async function loadAll() {
   loading.value = true
   try {
-    const [o, d, h, w, m, favs, tagRows, ratingBook, ratingVideo, downloads] = await Promise.all([
+    const [o, d, h, w, m, favs, tagRows, ratingBook, ratingVideo, downloadMonths] = await Promise.all([
       window.readingSession.getStatsOverview(),
       window.readingSession.getStatsDaily(30),
       window.readingSession.getStatsHourly(),
@@ -424,7 +424,7 @@ async function loadAll() {
       window.tag.getTags().catch((): any[] => []),
       window.rating.getAllRatings('book').catch((): Record<string, number> => ({})),
       window.rating.getAllRatings('video').catch((): Record<string, number> => ({})),
-      window.downloadHistory.getDownloadHistory(1000000).catch((): any[] => [])
+      window.downloadHistory.getDownloadMonthlyStats().catch((): any[] => [])
     ])
     overview.value = o
     daily.value = d
@@ -432,7 +432,7 @@ async function loadAll() {
     works.value = w
     modules.value = m
 
-    // ---- P0 聚合（数据量小，直接前端算，created_at 是 ISO/UTC 需转本地） ----
+    // ---- P0 聚合（数据量小，直接前端算） ----
     // 评分直方图（0.5 星步长）
     const ratingCounts = new Map<number, number>()
     for (const map of [ratingBook, ratingVideo]) {
@@ -446,7 +446,8 @@ async function loadAll() {
     ratingHist.value = stars
     lib.value.ratingCount = [...ratingCounts.values()].reduce((a, b) => a + b, 0)
 
-    // 近 12 个月下载量（按本地月份连续填充）
+    // 近 12 个月下载完成（按本地月份连续填充）。读的是不裁剪的按月累计表：
+    // download_history 是"最近下载"列表的数据源，有条数上限，直接拿它统计总数恒等于上限
     const monthKeys: string[] = []
     const cursor = new Date()
     cursor.setDate(1)
@@ -455,17 +456,15 @@ async function loadAll() {
       cursor.setMonth(cursor.getMonth() - 1)
     }
     monthKeys.reverse()
-    const downloadByMonth = new Map<string, number>(monthKeys.map((k) => [k, 0]))
-    for (const row of downloads as any[]) {
-      if (!row?.created_at) continue
-      const key = (() => {
-        const d = new Date(row.created_at)
-        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`
-      })()
-      if (downloadByMonth.has(key)) downloadByMonth.set(key, (downloadByMonth.get(key) || 0) + 1)
-    }
-    monthlyDownloads.value = monthKeys.map((month) => ({ month, count: downloadByMonth.get(month) || 0 }))
-    lib.value.downloadCount = (downloads as any[]).length
+    const downloadByMonth = new Map<string, number>(
+      (downloadMonths as any[]).map((r) => [r.month, Number(r.count) || 0])
+    )
+    monthlyDownloads.value = monthKeys.map((month) => ({
+      month,
+      count: downloadByMonth.get(month) || 0
+    }))
+    // 总数取近 12 个月合计，与图表同口径
+    lib.value.downloadCount = monthlyDownloads.value.reduce((s, x) => s + x.count, 0)
 
     // 收藏与标签
     lib.value.favCount = (favs as any[]).length
