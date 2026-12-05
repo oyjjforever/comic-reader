@@ -143,6 +143,7 @@ import {
   imageZoom,
   immersiveCover
 } from './reader-state'
+import { createVisibleClock } from './stat-visible-clock'
 import { useMessage } from 'naive-ui'
 import { reactive } from 'vue'
 
@@ -369,17 +370,20 @@ watch(workPath, () => {
   loadRating()
 })
 
-// ===== 阅读统计埋点：打开建会话，可见性心跳累计时长，翻页计数，关闭落盘 =====
-// 时长口径：仅 document.visibilityState === 'visible' 时每 30s 计一次
-// （最小化/被完全遮挡不计）；心跳顺带把累计值写库，崩溃最多丢一个周期。
+// ===== 阅读统计埋点：打开建会话，按文档可见性累计时长（每 30s 心跳落盘），翻页计数，关闭落盘 =====
+// 时长口径：仅 document.visibilityState === 'visible' 的时间（最小化/被完全遮挡不计），
+// 按可见性切换的真实时刻结算，而不是"心跳命中才记 30s"（见 stat-visible-clock.ts）；
+// 心跳顺带把累计值写库，崩溃最多丢一个周期。
 // 统计只打日志不抛错，绝不影响阅读流程。上/下一篇时 :key 变化触发重建，
 // 旧会话随 onUnmounted 结束、新会话随 onMounted 开始，无需另处理。
 const STAT_HEARTBEAT_MS = 30_000
 const statSession = {
   id: null as number | null,
-  activeSeconds: 0,
   pagesRead: 0,
-  timer: null as ReturnType<typeof setInterval> | null
+  timer: null as ReturnType<typeof setInterval> | null,
+  clock: createVisibleClock(),
+  // onUnmounted 已收尾：建会话是异步的，回来时要据此判断阅读器是否已被卸载
+  closed: false
 }
 // 作品名：路径末段（文件与文件夹通用），冗余进统计表防移动/改名后图表失效
 const statTitle = computed(() => {
@@ -389,10 +393,15 @@ const statTitle = computed(() => {
 })
 const statModule = computed(() => props.module || (route.query.module as string) || 'book')
 
+const onStatVisibility = () => statSession.clock.setVisible(document.visibilityState === 'visible')
+
 const startStatSession = async () => {
   if (!workPath.value) return
+  statSession.clock.setVisible(document.visibilityState === 'visible')
+  document.addEventListener('visibilitychange', onStatVisibility)
+  let id: number | null = null
   try {
-    statSession.id = await window.readingSession.startSession({
+    id = await window.readingSession.startSession({
       module: statModule.value,
       fullPath: workPath.value,
       title: statTitle.value
@@ -400,24 +409,33 @@ const startStatSession = async () => {
   } catch (e) {
     console.warn('阅读统计：开启会话失败', e)
   }
+  // 等待建会话期间阅读器已被卸载：立即收尾。否则下面挂上的定时器无人清理，
+  // 窗口可见期间会一直给这个已关闭的会话累加时长
+  if (statSession.closed) {
+    if (id != null) void window.readingSession.endSession(id, statSession.clock.stop(), 0)
+    return
+  }
+  statSession.id = id
   statSession.timer = setInterval(() => {
     if (statSession.id == null) return
-    if (document.visibilityState !== 'visible') return
-    statSession.activeSeconds += STAT_HEARTBEAT_MS / 1000
+    // seconds() 内部会结算当前可见区间，所以心跳同时起到"定期结算"的作用
     void window.readingSession.heartbeat(
       statSession.id,
-      statSession.activeSeconds,
+      statSession.clock.seconds(),
       statSession.pagesRead
     )
   }, STAT_HEARTBEAT_MS)
 }
 const endStatSession = () => {
+  statSession.closed = true
+  document.removeEventListener('visibilitychange', onStatVisibility)
   if (statSession.timer) {
     clearInterval(statSession.timer)
     statSession.timer = null
   }
+  const activeSeconds = statSession.clock.stop()
   if (statSession.id != null) {
-    const { id, activeSeconds, pagesRead } = statSession
+    const { id, pagesRead } = statSession
     statSession.id = null
     void window.readingSession.endSession(id, activeSeconds, pagesRead)
   }
