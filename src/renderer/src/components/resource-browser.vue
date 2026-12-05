@@ -1846,7 +1846,8 @@ const AFFECTED_LABELS = [
   ['browseHistory', '浏览历史'],
   ['downloadHistory', '下载历史'],
   ['videoBookmarks', '精彩片段'],
-  ['videoCovers', '视频封面缓存']
+  ['videoCovers', '视频封面缓存'],
+  ['readingSessions', '阅读统计']
 ] as const
 
 type AffectedSummary = Awaited<ReturnType<typeof window.pathMigration.countAffected>>

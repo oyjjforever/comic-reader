@@ -105,7 +105,7 @@ declare global {
       setRating: (fullPath: string, module: string, rating: number) => Promise<void>
       deleteRating: (fullPath: string, module: string) => Promise<void>
     }
-    /** 作品移动后按路径引用的关联记录迁移（收藏/评分/标签/历史/精彩片段/封面缓存） */
+    /** 作品移动后按路径引用的关联记录迁移（收藏/评分/标签/历史/精彩片段/封面缓存/阅读统计） */
     pathMigration: {
       countAffected: (srcPath: string) => Promise<{
         favorites: number
@@ -115,6 +115,7 @@ declare global {
         downloadHistory: number
         videoBookmarks: number
         videoCovers: number
+        readingSessions: number
       }>
       migrateByMove: (srcPath: string, destFolderPath: string) => Promise<{
         favorites: number
@@ -124,6 +125,7 @@ declare global {
         downloadHistory: number
         videoBookmarks: number
         videoCovers: number
+        readingSessions: number
       }>
       /** 重命名后同步关联记录（同目录改 basename） */
       migrateByRename: (srcPath: string, newName: string) => Promise<{
@@ -134,6 +136,7 @@ declare global {
         downloadHistory: number
         videoBookmarks: number
         videoCovers: number
+        readingSessions: number
       }>
     }
     tag: {

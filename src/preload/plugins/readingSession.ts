@@ -1,4 +1,5 @@
 import sqlite from './sqlite'
+import type { Database } from 'sqlite'
 
 /**
  * 阅读会话统计埋点。
@@ -23,6 +24,27 @@ const dateNDaysAgo = (n: number): string => {
 }
 
 /**
+ * 插件内复用一条连接。心跳每 30s 调一次，若每次都 openDatabase() 会不断新开连接且从不关闭
+ * （实测阅读器每开 1 小时涨约 5.5MB）。缓存 Promise 而不是连接：并发首调不会各开一条
+ */
+let dbPromise: Promise<Database> | null = null
+const getDb = (): Promise<Database> => {
+    if (!dbPromise) {
+        dbPromise = sqlite.openDatabase().catch((error) => {
+            dbPromise = null
+            throw error
+        })
+    }
+    return dbPromise
+}
+
+/**
+ * 作品归一化键：统一分隔符并小写。同一部作品从不同入口打开时传入的路径风格不一致
+ * （书架树是正斜杠，最近下载 / 浏览历史等库表记录是反斜杠），直接按 full_path 分组会被拆成两部
+ */
+const pathKey = (column: string): string => `LOWER(REPLACE(${column}, '\\', '/'))`
+
+/**
  * 开始一次阅读会话
  * @returns 会话 ID；失败返回 null（统计失败不应影响阅读）
  */
@@ -32,7 +54,7 @@ const startSession = async (params: {
     title: string
 }): Promise<number | null> => {
     try {
-        const db = await sqlite.openDatabase()
+        const db = await getDb()
         const now = new Date()
         const result = await db.run(
             `INSERT INTO reading_sessions
@@ -52,7 +74,7 @@ const startSession = async (params: {
  */
 const heartbeat = async (id: number, activeSeconds: number, pagesRead: number): Promise<void> => {
     try {
-        const db = await sqlite.openDatabase()
+        const db = await getDb()
         await db.run(
             `UPDATE reading_sessions SET active_seconds = ?, pages_read = ? WHERE id = ?`,
             [Math.round(activeSeconds), Math.round(pagesRead), id]
@@ -67,7 +89,7 @@ const heartbeat = async (id: number, activeSeconds: number, pagesRead: number): 
  */
 const endSession = async (id: number, activeSeconds: number, pagesRead: number): Promise<void> => {
     try {
-        const db = await sqlite.openDatabase()
+        const db = await getDb()
         await db.run(
             `UPDATE reading_sessions
              SET active_seconds = ?, pages_read = ?, ended_at = ?, ended_normally = 1
@@ -107,7 +129,7 @@ const getStatsOverview = async (): Promise<statsOverview> => {
         trackingSince: null
     }
     try {
-        const db = await sqlite.openDatabase()
+        const db = await getDb()
         const totals = await db.get<{
             total_seconds: number | null
             total_sessions: number
@@ -119,7 +141,7 @@ const getStatsOverview = async (): Promise<statsOverview> => {
             `SELECT
                 COALESCE(SUM(active_seconds), 0) AS total_seconds,
                 COUNT(*) AS total_sessions,
-                COUNT(DISTINCT full_path) AS total_works,
+                COUNT(DISTINCT ${pathKey('full_path')}) AS total_works,
                 COALESCE(SUM(pages_read), 0) AS total_pages,
                 COALESCE(MAX(active_seconds), 0) AS longest,
                 MIN(local_date) AS since
@@ -176,11 +198,11 @@ export type statsDaily = { date: string; seconds: number; works: number }
 /** 近 n 天每日时长（含今天；缺天数补 0，保证图表横轴连续） */
 const getStatsDaily = async (days: number): Promise<statsDaily[]> => {
     try {
-        const db = await sqlite.openDatabase()
+        const db = await getDb()
         const startDate = dateNDaysAgo(days)
         const rows = await db.all<{ local_date: string; seconds: number; works: number }[]>(
             `SELECT local_date, COALESCE(SUM(active_seconds), 0) AS seconds,
-                    COUNT(DISTINCT full_path) AS works
+                    COUNT(DISTINCT ${pathKey('full_path')}) AS works
              FROM reading_sessions WHERE local_date >= ?
              GROUP BY local_date`,
             [startDate]
@@ -207,7 +229,7 @@ export type statsHourly = { hour: number; seconds: number }
 /** 24 小时活跃时段分布（按会话开始时刻的本地小时聚合） */
 const getStatsHourly = async (): Promise<statsHourly[]> => {
     try {
-        const db = await sqlite.openDatabase()
+        const db = await getDb()
         const rows = await db.all<{ local_hour: number; seconds: number }[]>(
             `SELECT local_hour, COALESCE(SUM(active_seconds), 0) AS seconds
              FROM reading_sessions GROUP BY local_hour`
@@ -231,7 +253,7 @@ export type statsWork = {
 }
 
 /**
- * 作品排行（按路径聚合，title 取该路径最近一次会话记录的值）
+ * 作品排行（按归一化路径聚合，title 取该作品最近一次会话记录的值）
  * @param metric 排序口径：seconds=时长 sessions=次数 pages=翻页数
  */
 const getStatsTopWorks = async (
@@ -239,22 +261,28 @@ const getStatsTopWorks = async (
     metric: 'seconds' | 'sessions' | 'pages' = 'seconds'
 ): Promise<statsWork[]> => {
     try {
-        const db = await sqlite.openDatabase()
+        const db = await getDb()
         const orderColumn = metric === 'sessions' ? 'sessions' : metric === 'pages' ? 'pages' : 'seconds'
         return await db.all<statsWork[]>(
-            `SELECT full_path,
-                    (SELECT title FROM reading_sessions r2
-                      WHERE r2.full_path = reading_sessions.full_path
-                      ORDER BY started_at DESC LIMIT 1) AS title,
-                    MAX(module) AS module,
-                    COALESCE(SUM(active_seconds), 0) AS seconds,
-                    COUNT(*) AS sessions,
-                    COALESCE(SUM(pages_read), 0) AS pages,
-                    MAX(local_date) AS lastDate
-             FROM reading_sessions
-             GROUP BY full_path
-             ORDER BY ${orderColumn} DESC
-             LIMIT ?`,
+            `WITH top AS (
+                 SELECT MAX(full_path) AS full_path,
+                        MAX(module) AS module,
+                        COALESCE(SUM(active_seconds), 0) AS seconds,
+                        COUNT(*) AS sessions,
+                        COALESCE(SUM(pages_read), 0) AS pages,
+                        MAX(local_date) AS lastDate
+                 FROM reading_sessions
+                 GROUP BY ${pathKey('full_path')}
+                 ORDER BY ${orderColumn} DESC
+                 LIMIT ?
+             )
+             SELECT full_path,
+                    (SELECT r2.title FROM reading_sessions r2
+                      WHERE ${pathKey('r2.full_path')} = ${pathKey('top.full_path')}
+                      ORDER BY r2.started_at DESC LIMIT 1) AS title,
+                    module, seconds, sessions, pages, lastDate
+             FROM top
+             ORDER BY ${orderColumn} DESC`,
             [limit]
         )
     } catch (error) {
@@ -268,12 +296,12 @@ export type statsModule = { module: string; seconds: number; sessions: number; w
 /** 模块构成（book/video 等各占多少时长） */
 const getStatsModules = async (): Promise<statsModule[]> => {
     try {
-        const db = await sqlite.openDatabase()
+        const db = await getDb()
         return await db.all<statsModule[]>(
             `SELECT module,
                     COALESCE(SUM(active_seconds), 0) AS seconds,
                     COUNT(*) AS sessions,
-                    COUNT(DISTINCT full_path) AS works
+                    COUNT(DISTINCT ${pathKey('full_path')}) AS works
              FROM reading_sessions GROUP BY module ORDER BY seconds DESC`
         )
     } catch (error) {

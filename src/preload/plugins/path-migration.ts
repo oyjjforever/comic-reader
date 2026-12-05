@@ -1,6 +1,6 @@
 /**
  * 路径迁移服务：作品移动后同步更新按路径引用的关联记录
- * 覆盖：收藏、评分、文件夹标签、浏览历史、下载历史、精彩片段、视频封面缓存
+ * 覆盖：收藏、评分、文件夹标签、浏览历史、下载历史、精彩片段、视频封面缓存、阅读统计
  */
 import path from 'path'
 import { ipcRenderer } from 'electron'
@@ -30,6 +30,8 @@ export interface AffectedSummary {
     downloadHistory: number
     videoBookmarks: number
     videoCovers: number
+    /** 阅读会话记录数：不改写的话同一部作品改名/移动后在统计里会被拆成两部 */
+    readingSessions: number
 }
 
 interface RowWithPath {
@@ -45,7 +47,8 @@ const emptySummary = (): AffectedSummary => ({
     browseHistory: 0,
     downloadHistory: 0,
     videoBookmarks: 0,
-    videoCovers: 0
+    videoCovers: 0,
+    readingSessions: 0
 })
 
 /** 精确命中或为旧路径的子孙路径 */
@@ -63,13 +66,14 @@ const collectAffected = async (srcPath: string) => {
     const d = await getDb()
     const normOld = normalize(trimSep(srcPath))
 
-    const [favRows, ratingRows, tagRows, browseRows, downloadRows, bookmarkRows] = await Promise.all([
+    const [favRows, ratingRows, tagRows, browseRows, downloadRows, bookmarkRows, sessionRows] = await Promise.all([
         d.all<RowWithPath[]>('SELECT id, fullPath AS path, module FROM favorites'),
         d.all<RowWithPath[]>('SELECT id, fullPath AS path, module FROM ratings'),
         d.all<RowWithPath[]>('SELECT id, folderPath AS path FROM tags WHERE folderPath IS NOT NULL'),
         d.all<RowWithPath[]>('SELECT id, fullPath AS path, module FROM browse_history'),
         d.all<RowWithPath[]>('SELECT id, fullPath AS path, module FROM download_history'),
-        d.all<RowWithPath[]>('SELECT id, video_path AS path FROM video_bookmarks')
+        d.all<RowWithPath[]>('SELECT id, video_path AS path FROM video_bookmarks'),
+        d.all<RowWithPath[]>('SELECT id, full_path AS path, module FROM reading_sessions')
     ])
 
     const favHits = matchRows(favRows, normOld)
@@ -78,10 +82,11 @@ const collectAffected = async (srcPath: string) => {
     const browseHits = matchRows(browseRows, normOld)
     const downloadHits = matchRows(downloadRows, normOld)
     const bookmarkHits = matchRows(bookmarkRows, normOld)
+    const sessionHits = matchRows(sessionRows, normOld)
 
     const videoPathSet = new Set<string>()
     bookmarkHits.forEach((r) => videoPathSet.add(r.path))
-        ;[favHits, ratingHits, browseHits, downloadHits].forEach((hits) => {
+        ;[favHits, ratingHits, browseHits, downloadHits, sessionHits].forEach((hits) => {
             hits.forEach((hit) => {
                 if (hit.module === 'video') {
                     videoPathSet.add(hit.path)
@@ -96,6 +101,7 @@ const collectAffected = async (srcPath: string) => {
         browseHits,
         downloadHits,
         bookmarkHits,
+        sessionHits,
         videoPaths: [...videoPathSet]
     }
 }
@@ -123,7 +129,8 @@ const countAffected = async (srcPath: string): Promise<AffectedSummary> => {
         browseHistory: affected.browseHits.length,
         downloadHistory: affected.downloadHits.length,
         videoBookmarks: affected.bookmarkHits.length,
-        videoCovers: videoCovers.length
+        videoCovers: videoCovers.length,
+        readingSessions: affected.sessionHits.length
     }
 }
 
@@ -163,6 +170,7 @@ const migratePaths = async (srcPath: string, newFullPath: string): Promise<Affec
     summary.browseHistory = await rewrite(affected.browseHits, 'UPDATE OR REPLACE browse_history SET fullPath = ? WHERE id = ?')
     summary.downloadHistory = await rewrite(affected.downloadHits, 'UPDATE OR REPLACE download_history SET fullPath = ? WHERE id = ?')
     summary.videoBookmarks = await rewrite(affected.bookmarkHits, 'UPDATE OR REPLACE video_bookmarks SET video_path = ? WHERE id = ?')
+    summary.readingSessions = await rewrite(affected.sessionHits, 'UPDATE reading_sessions SET full_path = ? WHERE id = ?')
 
     // 视频封面缓存：按 md5(路径) 命名，直接重命名缓存文件，避免移动后重新截帧
     if (affected.videoPaths.length > 0) {
