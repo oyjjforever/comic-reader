@@ -8,31 +8,14 @@
  */
 
 const SPLASH_ID = 'boot-splash'
-/** 与 index.html 内联样式里的 --boot-splash-fade 一致 */
-const FADE_MS = 240
-
-/** 系统是否开了"减少动画 / 减少动态效果"（此时过渡一律直接换，不留动画） */
-export function prefersReducedMotion(): boolean {
-  return window.matchMedia('(prefers-reduced-motion: reduce)').matches
-}
 
 /**
- * 首页首屏就绪后撤下启动画面：淡出后移除节点。幂等；系统开了"减少动画"时直接移除。
- * 合成器在新一帧画好之前会一直显示已上屏的旧帧，所以调用时真实界面未必已经可见，
- * 这里不需要等"确实画出来了"——撤早了也只是继续显示启动画面那一帧（启动画面与
- * 加载骨架同布局，直接切过去也看不出接缝）。
+ * 首页首屏就绪后撤下启动画面：直接移除节点。幂等。
+ * 不做淡出：淡出期间真实内容是隔着半透明的启动画面露出来的，看着像一层虚影；首屏出帧
+ * 成簇，中间一卡就是几百毫秒的虚影画面。直接移除也不会露出没画完的画面——合成器在新一帧
+ * 画好之前会一直显示已上屏的旧帧，撤早了只是多显示一会儿启动画面（启动画面与加载骨架
+ * 同布局，直接切过去也看不出接缝）
  */
 export function revealBootSplash(): void {
-  const el = document.getElementById(SPLASH_ID)
-  // 已经在淡出 / 已被移除
-  if (!el || el.classList.contains('is-leaving')) return
-  if (prefersReducedMotion()) {
-    el.remove()
-    return
-  }
-  el.classList.add('is-leaving')
-  // transitionend 在标签页不可见等情况下可能不来，另设定时器兜底
-  const remove = () => el.remove()
-  el.addEventListener('transitionend', remove, { once: true })
-  setTimeout(remove, FADE_MS + 400)
+  document.getElementById(SPLASH_ID)?.remove()
 }

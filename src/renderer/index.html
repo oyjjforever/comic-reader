@@ -23,7 +23,7 @@
          首帧用到的每种绘制效果（模糊 / 渐变 / 阴影 / 蒙版）都要 GPU 现编一份 shader，
          整屏加起来约 350ms，会把这块画面一起拖到真实界面那一刻才上屏 -->
     <style>
-      #boot-splash {
+        #boot-splash {
         /* 0.999：画面上等同不透明，但不算"不透明层"——下面的真实界面不会被合成器
            当作完全遮挡而跳过栅格化，首帧的 shader 编译在它背后进行 */
         position: fixed;
@@ -34,12 +34,8 @@
         background: var(--ui-rail, #322f3b);
         opacity: 0.999;
         pointer-events: none;
-        --boot-splash-fade: 240ms;
       }
-      #boot-splash.is-leaving {
-        opacity: 0;
-        transition: opacity var(--boot-splash-fade) ease-out;
-      }
+      /* 撤下时不做淡出，直接移除节点（见 utils/boot-splash.ts） */
       /* 启动画面内部的轻量重置。用 :where() 把优先级压到零：下面各部件的 class 规则
          要能设自己的 margin / padding / flex 属性 */
       :where(#boot-splash, #boot-splash *) {
@@ -217,9 +213,6 @@
       @media (prefers-reduced-motion: reduce) {
         .bs-pulse {
           animation: none;
-        }
-        #boot-splash.is-leaving {
-          transition: none;
         }
       }
     </style>
