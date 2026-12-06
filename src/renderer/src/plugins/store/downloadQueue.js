@@ -1077,7 +1077,8 @@ async function executeTask(task) {
   if (task.status !== 'success' && task.status !== 'existed') return
   if (!task.localFilePath || !tasks.includes(task)) return
   try {
-    await window.downloadHistory.addDownloadHistory(task.localFilePath, task.type || 'book')
+    // 第三个参数是来源站点，统计页按站点区分下载量时用
+    await window.downloadHistory.addDownloadHistory(task.localFilePath, task.type || 'book', task.site)
   } catch (error) {
     console.error('保存下载历史失败:', error)
   }

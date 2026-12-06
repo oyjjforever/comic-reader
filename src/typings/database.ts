@@ -47,6 +47,7 @@ export type downloadHistory = {
     fullPath: string, // 文件/文件夹完整路径
     module: string, // 模块类型，例如'jmtt'、'pixiv'或'twitter'
     created_at?: Date, // 创建时间
+    site?: string | null, // 下载来源站点（如 jmtt / 4khd / pornhub）；加这一列之前的老记录为 null
 }
 
 export type ratings = {

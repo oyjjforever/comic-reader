@@ -186,24 +186,49 @@
           <div class="library-col">
             <h3 class="library-title">近 12 个月下载完成</h3>
             <div v-if="lib.downloadCount === 0" class="empty-hint">暂无下载记录</div>
-            <div v-else class="bar-chart mini-chart">
-              <div
-                v-for="m in monthlyDownloads"
-                :key="m.month"
-                class="bar-col"
-                :title="`${m.month} · ${m.count} 部`"
-              >
+            <template v-else>
+              <div class="bar-chart mini-chart">
                 <div
-                  class="bar alt"
-                  :class="{ faint: m.count === 0 }"
-                  :style="{ height: barHeight(m.count, downloadMax) }"
+                  v-for="m in monthlyDownloads"
+                  :key="m.month"
+                  class="bar-col"
+                  :title="downloadTooltip(m)"
                 >
-                  <span v-if="m.count > 0" class="bar-value">{{ m.count }}</span>
+                  <div
+                    class="bar stacked"
+                    :class="{ faint: m.count === 0 }"
+                    :style="{ height: barHeight(m.count, downloadMax) }"
+                  >
+                    <span v-if="m.count > 0" class="bar-value">{{ m.count }}</span>
+                    <div class="bar-stack">
+                      <span
+                        v-for="s in m.sites"
+                        :key="s.site"
+                        class="bar-seg"
+                        :style="{
+                          height: `${(s.count / m.count) * 100}%`,
+                          background: siteColor(s.site)
+                        }"
+                      ></span>
+                    </div>
+                  </div>
+                  <span v-if="m.month.endsWith('-01')" class="bar-label">{{ m.month.slice(2) }}</span>
+                  <span v-else class="bar-label ghost">&nbsp;</span>
                 </div>
-                <span v-if="m.month.endsWith('-01')" class="bar-label">{{ m.month.slice(2) }}</span>
-                <span v-else class="bar-label ghost">&nbsp;</span>
               </div>
-            </div>
+              <div v-if="downloadSites.length" class="site-legend">
+                <span
+                  v-for="s in downloadSites"
+                  :key="s.site"
+                  class="site-legend-item"
+                  :title="siteLabel(s.site)"
+                >
+                  <i class="site-dot" :style="{ background: siteColor(s.site) }"></i>
+                  <span class="site-name">{{ siteLabel(s.site) }}</span>
+                  <span class="site-count">{{ s.count }}</span>
+                </span>
+              </div>
+            </template>
           </div>
           <div class="library-col">
             <h3 class="library-title">收藏标签 Top 8</h3>
@@ -257,7 +282,11 @@ const lib = ref({
   downloadCount: 0
 })
 const ratingHist = ref<Array<{ star: string; count: number }>>([])
-const monthlyDownloads = ref<Array<{ month: string; count: number }>>([])
+type SiteCount = { site: string; count: number }
+/** sites 为该月各站点的下载完成数，已按数量降序（柱子里数量多的分段在下） */
+const monthlyDownloads = ref<Array<{ month: string; count: number; sites: SiteCount[] }>>([])
+/** 近 12 个月各站点合计（图例），已按数量降序 */
+const downloadSites = ref<SiteCount[]>([])
 const topTags = ref<Array<{ label: string; count: number }>>([])
 
 // ===== 格式化 =====
@@ -422,6 +451,59 @@ function workValueText(w: statsWork): string {
   return String(w[topMetric.value])
 }
 
+// ===== 下载站点 =====
+const SITE_LABELS: Record<string, string> = {
+  jmtt: 'JMTT',
+  pixiv: 'Pixiv',
+  twitter: 'Twitter',
+  weibo: '微博',
+  picaman: 'Picaman',
+  huangguo: '黄果剧场',
+  pornhub: 'Pornhub',
+  '4khd': '4KHD',
+  missav: 'MISSAV',
+  yfantasy: 'yfantasy',
+  fanqie: '番茄短剧'
+}
+/** 站点未知（加站点记录之前的下载） */
+const UNKNOWN_SITE_LABEL = '未记录站点'
+/** 常用站点固定配色；其余站点按名字哈希取色，与数量无关，刷新后颜色不变 */
+const SITE_COLORS: Record<string, string> = {
+  jmtt: '#ff9205',
+  huangguo: '#8b5cf6',
+  pornhub: '#60a5fa',
+  '4khd': '#34d399',
+  pixiv: '#f472b6',
+  twitter: '#38bdf8',
+  weibo: '#f87171',
+  picaman: '#fbbf24'
+}
+const SITE_FALLBACK = [
+  '#a78bfa',
+  '#a3e635',
+  '#fb7185',
+  '#e879f9',
+  '#fdba74',
+  '#5eead4',
+  '#facc15',
+  '#93c5fd'
+]
+function siteLabel(site: string): string {
+  return site ? SITE_LABELS[site] || site : UNKNOWN_SITE_LABEL
+}
+function siteColor(site: string): string {
+  if (!site) return 'rgba(var(--ui-overlay-rgb), 0.45)'
+  if (SITE_COLORS[site]) return SITE_COLORS[site]
+  let hash = 0
+  for (const ch of site) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0
+  return SITE_FALLBACK[hash % SITE_FALLBACK.length]
+}
+/** 柱子悬停明细：月份合计 + 各站点 */
+function downloadTooltip(m: { month: string; count: number; sites: SiteCount[] }): string {
+  const lines = m.sites.map((s) => `${siteLabel(s.site)} ${s.count}`)
+  return `${m.month} · ${m.count} 部${lines.length ? `\n${lines.join('\n')}` : ''}`
+}
+
 // ===== P0 库概览派生 =====
 const ratingMax = computed(() => Math.max(1, ...ratingHist.value.map((r) => r.count)))
 const downloadMax = computed(() => Math.max(1, ...monthlyDownloads.value.map((m) => m.count)))
@@ -462,7 +544,7 @@ async function loadAll() {
     ratingHist.value = stars
     lib.value.ratingCount = [...ratingCounts.values()].reduce((a, b) => a + b, 0)
 
-    // 近 12 个月下载完成（按本地月份连续填充）。读的是不裁剪的按月累计表：
+    // 近 12 个月下载完成（按本地月份连续填充，柱子按站点堆叠）。读的是不裁剪的按月累计表：
     // download_history 是"最近下载"列表的数据源，有条数上限，直接拿它统计总数恒等于上限
     const monthKeys: string[] = []
     const cursor = new Date()
@@ -472,15 +554,30 @@ async function loadAll() {
       cursor.setMonth(cursor.getMonth() - 1)
     }
     monthKeys.reverse()
-    const downloadByMonth = new Map<string, number>(
-      (downloadMonths as any[]).map((r) => [r.month, Number(r.count) || 0])
-    )
-    monthlyDownloads.value = monthKeys.map((month) => ({
-      month,
-      count: downloadByMonth.get(month) || 0
-    }))
+    const byMonth = new Map<string, Map<string, number>>() // 月份 → 站点 → 部数
+    for (const r of downloadMonths as any[]) {
+      if (!r?.month || r.month < monthKeys[0]) continue
+      const site = r.site || ''
+      const n = Number(r.count) || 0
+      const sites = byMonth.get(r.month) || new Map<string, number>()
+      sites.set(site, (sites.get(site) || 0) + n)
+      byMonth.set(r.month, sites)
+    }
+    monthlyDownloads.value = monthKeys.map((month) => {
+      const sites = [...(byMonth.get(month) || [])]
+        .map(([site, count]) => ({ site, count }))
+        .sort((a, b) => b.count - a.count)
+      return { month, count: sites.reduce((s, x) => s + x.count, 0), sites }
+    })
     // 总数取近 12 个月合计，与图表同口径
     lib.value.downloadCount = monthlyDownloads.value.reduce((s, x) => s + x.count, 0)
+    const siteTotals = new Map<string, number>()
+    for (const m of monthlyDownloads.value) {
+      for (const s of m.sites) siteTotals.set(s.site, (siteTotals.get(s.site) || 0) + s.count)
+    }
+    downloadSites.value = [...siteTotals]
+      .map(([site, count]) => ({ site, count }))
+      .sort((a, b) => b.count - a.count)
 
     // 收藏与标签。特别关注（收藏的 module、标签的 namespace 为 attention）与作品库共用
     // 同两张表，但记的是关注的作者，不属于"作品库概览"，不计入
@@ -752,6 +849,35 @@ onActivated(loadAll)
     background: linear-gradient(180deg, #a78bfa, #8b5cf6);
     box-shadow: 0 0 10px rgba(139, 92, 246, 0.2);
   }
+  // 按站点堆叠的柱子：外层只管高度和数值标签，颜色由里面的分段决定
+  &.stacked {
+    background: none;
+    box-shadow: none;
+
+    &:hover {
+      filter: none;
+    }
+    &.faint .bar-stack {
+      background: rgba(var(--ui-overlay-rgb), 0.12);
+    }
+    &:hover .bar-stack {
+      filter: brightness(1.25);
+    }
+  }
+}
+.bar-stack {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  border-radius: 4px 4px 2px 2px;
+  overflow: hidden;
+}
+.bar-seg {
+  display: block;
+  width: 100%;
+  flex-shrink: 0;
 }
 .bar-value {
   // 挂在柱顶正上方、随柱高移动；最高柱的数值落在网格第一行预留的 14px 里
@@ -776,6 +902,37 @@ onActivated(loadAll)
   &.ghost {
     visibility: hidden;
   }
+}
+
+// ===== 下载站点图例（月下载柱下方）=====
+.site-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 10px;
+  font-size: 11px;
+  color: var(--ui-text-2);
+}
+.site-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.site-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+.site-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.site-count {
+  color: var(--ui-text);
+  font-variant-numeric: tabular-nums;
 }
 
 // ===== 环形图 =====

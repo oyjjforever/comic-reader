@@ -44,6 +44,20 @@ async function hasCol(table: string, name: string) {
 }
 
 /**
+ * 下载按月累计表建表语句：本地月份 × 站点 × 类型 → 部数。
+ * 单独导出：downloadHistory.ts 把旧口径（没有站点维度）的表升级时要按它重建
+ */
+export const DOWNLOAD_MONTHLY_STATS_DDL = `
+    CREATE TABLE IF NOT EXISTS download_monthly_stats (
+        month TEXT NOT NULL,
+        site TEXT NOT NULL DEFAULT '',
+        module TEXT NOT NULL,
+        count INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (month, site, module)
+    )
+`
+
+/**
  * @description: 创建表
  */
 const createTable = async () => {
@@ -119,19 +133,17 @@ const createTable = async () => {
             created_at TEXT NOT NULL
         )
     `)
+    // 下载来源站点（jmtt / 4khd / pornhub …）：统计页按站点区分下载量。module 记的是类型（book / video），不是站点
+    if (!await hasCol('download_history', 'site')) {
+        db?.exec(`ALTER TABLE download_history ADD COLUMN site TEXT`)
+    }
 
     // 下载按月累计表（统计页"近 12 个月下载完成"的数据源），month 为本地月份 YYYY-MM。
     // download_history 是"最近下载"列表的数据源：会按设置裁剪最旧的记录，也能被整表清空，
     // 拿它做统计总数恒等于条数上限，故另记这张不裁剪、不随列表增删的累计表。
+    // site 为空串表示站点未知（加站点记录之前的下载）。
     // 读写逻辑见 downloadHistory.ts。
-    db?.exec(`
-        CREATE TABLE IF NOT EXISTS download_monthly_stats (
-            month TEXT NOT NULL,
-            module TEXT NOT NULL,
-            count INTEGER NOT NULL DEFAULT 0,
-            PRIMARY KEY (month, module)
-        )
-    `)
+    db?.exec(DOWNLOAD_MONTHLY_STATS_DDL)
 
     // 创建番茄短剧书架表
     db?.exec(`

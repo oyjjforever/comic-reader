@@ -1,9 +1,10 @@
-import sqlite from './sqlite'
+import sqlite, { DOWNLOAD_MONTHLY_STATS_DDL } from './sqlite'
 import appData from './appData'
 import type { Database } from 'sqlite'
 import type { downloadHistory } from '../../typings/database'
 
-export type downloadMonthlyStat = { month: string; count: number }
+/** site 为空串表示站点未知 */
+export type downloadMonthlyStat = { month: string; site: string; count: number }
 
 /**
  * 从设置中读取最近下载最大条数
@@ -28,6 +29,8 @@ const getMaxDownloadCount = async (): Promise<number> => {
 // ===== 下载按月累计（统计页"近 12 个月下载完成"的数据源，表结构见 sqlite.ts）=====
 // download_history 是"最近下载"列表的数据源：会按设置裁剪最旧的记录，也能被整表清空，
 // 拿它直接做统计时总数恒等于条数上限。累计表只增不改，列表的裁剪 / 删除 / 清空都不动它。
+// 粒度是 月份 × 站点 × 类型：站点只认下载完成时记在记录上的 site；没有站点值的记录
+// （加这一列之前下载的）归为"站点未知"，不按目录等去猜。
 //
 // 同步方式是按 id 水位线增量补算：把 id 大于水位的下载历史按月累加，再把水位推到最大 id。
 //  - addDownloadHistory 内先补算再裁剪，且 id 自增不复用、裁剪只删最旧的行，
@@ -37,6 +40,9 @@ const getMaxDownloadCount = async (): Promise<number> => {
 
 /** app_data 中记录"已补算到的下载历史 id"的键 */
 const DOWNLOAD_STATS_WATERMARK = 'downloadStatsWatermark'
+
+/** 记录上没有站点值时，累计表里的占位值 */
+const UNKNOWN_SITE = ''
 
 const pad = (n: number): string => String(n).padStart(2, '0')
 
@@ -55,6 +61,52 @@ const getDownloadStatsWatermark = async (db: Database): Promise<number> => {
     return Number(row?.value) || 0
 }
 
+type Tally = Map<string, { month: string; site: string; module: string; count: number }>
+
+/** 往 (月份, 站点, 类型) → 部数 的累加器里加上 n */
+const add = (tally: Tally, month: string, site: string, module: string, n: number): void => {
+    const key = `${month}|${site}|${module}`
+    const entry = tally.get(key)
+    if (entry) entry.count += n
+    else tally.set(key, { month, site, module, count: n })
+}
+
+/**
+ * 累计表口径升级：从"月份 × 类型"到"月份 × 站点 × 类型"，只对升级前建的旧表执行一次。
+ * 旧表没有站点维度，原有计数原样搬到"站点未知"下，总数不变。
+ * @returns Promise<void>
+ */
+const ensureSiteGrain = async (db: Database): Promise<void> => {
+    const columns = await db.all<{ name: string }[]>('PRAGMA table_info(download_monthly_stats)')
+    // 表不存在时由建表语句负责；已有 site 列说明升级过
+    if (!columns.length || columns.some((c) => c.name === 'site')) return
+
+    const legacy = await db.all<{ month: string; module: string; count: number }[]>(
+        'SELECT month, module, count FROM download_monthly_stats'
+    )
+
+    await db.exec('BEGIN IMMEDIATE')
+    try {
+        // 事务内复查：多开窗口 / HTTP 服务并发升级时，后到的一方直接跳过
+        const current = await db.all<{ name: string }[]>('PRAGMA table_info(download_monthly_stats)')
+        if (current.length && !current.some((c) => c.name === 'site')) {
+            await db.exec('ALTER TABLE download_monthly_stats RENAME TO download_monthly_stats_legacy')
+            await db.exec(DOWNLOAD_MONTHLY_STATS_DDL)
+            for (const { month, module, count } of legacy) {
+                await db.run(
+                    'INSERT INTO download_monthly_stats (month, site, module, count) VALUES (?, ?, ?, ?)',
+                    [month, UNKNOWN_SITE, module, count]
+                )
+            }
+            await db.exec('DROP TABLE download_monthly_stats_legacy')
+        }
+        await db.exec('COMMIT')
+    } catch (error) {
+        await db.exec('ROLLBACK').catch(() => {})
+        throw error
+    }
+}
+
 /**
  * 把水位之后的下载历史补算进累计表（升级后首次调用即完成回填）
  * 失败只记日志、不抛出：不影响调用方，未补算的记录留待下次同步
@@ -62,6 +114,7 @@ const getDownloadStatsWatermark = async (db: Database): Promise<number> => {
  */
 const syncDownloadStats = async (db: Database): Promise<void> => {
     try {
+        await ensureSiteGrain(db)
         const maxRow = await db.get<{ id: number | null }>('SELECT MAX(id) AS id FROM download_history')
         const maxId = maxRow?.id || 0
         if (maxId <= (await getDownloadStatsWatermark(db))) return
@@ -71,24 +124,20 @@ const syncDownloadStats = async (db: Database): Promise<void> => {
         try {
             const watermark = await getDownloadStatsWatermark(db)
             if (maxId > watermark) {
-                const rows = await db.all<{ created_at: string; module: string }[]>(
-                    'SELECT created_at, module FROM download_history WHERE id > ? AND id <= ?',
+                const rows = await db.all<{ created_at: string; module: string; site: string | null }[]>(
+                    'SELECT created_at, module, site FROM download_history WHERE id > ? AND id <= ?',
                     [watermark, maxId]
                 )
-                const counts = new Map<string, { month: string; module: string; count: number }>()
+                const counts: Tally = new Map()
                 for (const row of rows) {
                     const month = toLocalMonth(row.created_at)
-                    if (!month) continue
-                    const key = `${month}|${row.module}`
-                    const entry = counts.get(key)
-                    if (entry) entry.count++
-                    else counts.set(key, { month, module: row.module, count: 1 })
+                    if (month) add(counts, month, row.site || UNKNOWN_SITE, row.module, 1)
                 }
-                for (const { month, module, count } of counts.values()) {
+                for (const { month, site, module, count } of counts.values()) {
                     await db.run(
-                        `INSERT INTO download_monthly_stats (month, module, count) VALUES (?, ?, ?)
-                         ON CONFLICT (month, module) DO UPDATE SET count = count + excluded.count`,
-                        [month, module, count]
+                        `INSERT INTO download_monthly_stats (month, site, module, count) VALUES (?, ?, ?, ?)
+                         ON CONFLICT (month, site, module) DO UPDATE SET count = count + excluded.count`,
+                        [month, site, module, count]
                     )
                 }
                 await db.run(
@@ -110,9 +159,10 @@ const syncDownloadStats = async (db: Database): Promise<void> => {
  * 添加下载历史记录
  * @param fullPath 文件/文件夹完整路径
  * @param module 模块类型，例如'jmtt'、'pixiv'或'twitter'
+ * @param site 下载来源站点（如 jmtt / 4khd / pornhub），用于统计页按站点区分；不传则留空
  * @returns Promise<boolean> 是否添加成功
  */
-const addDownloadHistory = async (fullPath: string, module: string): Promise<boolean> => {
+const addDownloadHistory = async (fullPath: string, module: string, site?: string): Promise<boolean> => {
     try {
         // 空值防护：取消/失败/删除的任务可能以 undefined 路径调用，不落库
         if (!fullPath || typeof fullPath !== 'string' || !module) {
@@ -129,16 +179,16 @@ const addDownloadHistory = async (fullPath: string, module: string): Promise<boo
         )
 
         if (existingRecord) {
-            // 更新现有记录的时间
+            // 更新现有记录的时间；本次带了站点就更新为本次的
             await db.run(
-                'UPDATE download_history SET created_at = ? WHERE id = ?',
-                [now, existingRecord.id]
+                'UPDATE download_history SET created_at = ?, site = COALESCE(?, site) WHERE id = ?',
+                [now, site || null, existingRecord.id]
             )
         } else {
             // 插入新记录
             await db.run(
-                'INSERT INTO download_history (fullPath, module, created_at) VALUES (?, ?, ?)',
-                [fullPath, module, now]
+                'INSERT INTO download_history (fullPath, module, created_at, site) VALUES (?, ?, ?, ?)',
+                [fullPath, module, now, site || null]
             )
         }
 
@@ -182,8 +232,8 @@ const getDownloadHistory = async (limit: number = 100, module?: string): Promise
 }
 
 /**
- * 获取按月下载完成数（统计页"近 12 个月下载完成"数据源）
- * @returns Promise<downloadMonthlyStat[]> 月份升序；只含有过记录的月份，其余由调用方按 0 补齐
+ * 获取按月、按站点的下载完成数（统计页"近 12 个月下载完成"数据源）
+ * @returns Promise<downloadMonthlyStat[]> 月份升序，同一月份按数量降序（并列按站点名）；只含有过记录的月份，其余由调用方按 0 补齐
  */
 const getDownloadMonthlyStats = async (): Promise<downloadMonthlyStat[]> => {
     try {
@@ -191,7 +241,8 @@ const getDownloadMonthlyStats = async (): Promise<downloadMonthlyStat[]> => {
         // 升级后还没发生新下载时，统计页一打开即完成回填；其它入口写入的记录也在这里补算
         await syncDownloadStats(db)
         return await db.all<downloadMonthlyStat[]>(
-            `SELECT month, SUM(count) AS count FROM download_monthly_stats GROUP BY month ORDER BY month`
+            `SELECT month, site, SUM(count) AS count FROM download_monthly_stats
+             GROUP BY month, site ORDER BY month, count DESC, site`
         )
     } catch (error) {
         console.error('获取下载统计失败:', error)

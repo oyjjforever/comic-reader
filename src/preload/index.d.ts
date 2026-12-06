@@ -244,9 +244,11 @@ declare global {
       getStatsModules: () => Promise<Array<{ module: string; seconds: number; sessions: number; works: number }>>
     }
     downloadHistory: {
-      addDownloadHistory: (fullPath: string, module: string) => Promise<boolean>
+      /** site 为来源站点（如 jmtt / 4khd / pornhub），统计页按站点区分下载量时用 */
+      addDownloadHistory: (fullPath: string, module: string, site?: string) => Promise<boolean>
       getDownloadHistory: (limit?: number, module?: string) => Promise<any[]>
-      getDownloadMonthlyStats: () => Promise<Array<{ month: string; count: number }>>
+      /** 按月份、站点聚合；site 为空串表示站点未知 */
+      getDownloadMonthlyStats: () => Promise<Array<{ month: string; site: string; count: number }>>
       deleteDownloadHistory: (id: number) => Promise<boolean>
       clearDownloadHistory: (module?: string) => Promise<boolean>
       cleanupOldDownloadHistory: (maxCount?: number) => Promise<void>

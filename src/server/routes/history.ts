@@ -190,10 +190,10 @@ async function handleGetDownloadHistory(res: http.ServerResponse, url: URL) {
 
 /**
  * POST /api/history/download
- * body: { fullPath, module }
+ * body: { fullPath, module, site? }
  */
 async function handleAddDownloadHistory(res: http.ServerResponse, body: any) {
-    const { fullPath, module } = body
+    const { fullPath, module, site } = body
 
     if (!fullPath || !module) {
         sendError(res, 400, 'Missing fullPath or module')
@@ -202,6 +202,11 @@ async function handleAddDownloadHistory(res: http.ServerResponse, body: any) {
 
     const db = await getDatabase()
     const now = new Date().toISOString()
+    // site 列（来源站点）由桌面端 preload 打开数据库时添加；本服务可能先于它访问老库，那时不写站点
+    const hasSite = (await db.all<{ name: string }[]>('PRAGMA table_info(download_history)')).some(
+        (c) => c.name === 'site'
+    )
+    const siteValue = typeof site === 'string' && site ? site : null
 
     const existing = await db.get(
         'SELECT * FROM download_history WHERE fullPath = ? AND module = ?',
@@ -209,11 +214,18 @@ async function handleAddDownloadHistory(res: http.ServerResponse, body: any) {
     )
 
     if (existing) {
-        await db.run('UPDATE download_history SET created_at = ? WHERE id = ?', now, existing.id)
+        await db.run(
+            hasSite
+                ? 'UPDATE download_history SET created_at = ?, site = COALESCE(?, site) WHERE id = ?'
+                : 'UPDATE download_history SET created_at = ? WHERE id = ?',
+            ...(hasSite ? [now, siteValue, existing.id] : [now, existing.id])
+        )
     } else {
         await db.run(
-            'INSERT INTO download_history (fullPath, module, created_at) VALUES (?, ?, ?)',
-            fullPath, module, now
+            hasSite
+                ? 'INSERT INTO download_history (fullPath, module, created_at, site) VALUES (?, ?, ?, ?)'
+                : 'INSERT INTO download_history (fullPath, module, created_at) VALUES (?, ?, ?)',
+            ...(hasSite ? [fullPath, module, now, siteValue] : [fullPath, module, now])
         )
     }
 
