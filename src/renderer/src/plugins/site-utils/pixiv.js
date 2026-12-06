@@ -2,38 +2,63 @@ const { pixiv, file } = window
 import { queue } from '@renderer/plugins/store/downloadQueue'
 import { useSettingStore, pinia } from '@renderer/plugins/store'
 const settingStore = useSettingStore(pinia)
-async function addToQueue(artworkIds) {
+/**
+ * 逐个取作品信息后加入下载队列。
+ * 单部失败不中断整批：大批量（如整个主页的全部作品）时中间失败会把后面的全部丢掉，结束时再汇总
+ * @param {string[]} artworkIds 作品 ID 列表
+ * @param {object} [tip] 站点视图的提示气泡，用来显示入队进度与结果
+ */
+async function addToQueue(artworkIds, tip) {
   const downloadPath =
     settingStore.setting?.downloadPathPixiv || settingStore.setting?.defaultDownloadPath
-  for (const artworkId of artworkIds) {
-    const artworkInfo = await pixiv.getArtworkInfo(artworkId)
-    queue.addTask({
-      site: 'pixiv',
-      title: `[${artworkInfo.author}]${artworkInfo.title}`,
-      payload: {
-        artworkId,
-        artworkInfo,
-        baseDir: downloadPath
-      }
-    })
+  if (artworkIds.length === 0) {
+    tip?.success('没有找到可下载的作品')
+    return
   }
+  let added = 0
+  const failed = []
+  for (const artworkId of artworkIds) {
+    tip?.info(`正在加入下载队列（${added + failed.length + 1}/${artworkIds.length}）`)
+    try {
+      const artworkInfo = await pixiv.getArtworkInfo(artworkId)
+      queue.addTask({
+        site: 'pixiv',
+        title: `[${artworkInfo.author}]${artworkInfo.title}`,
+        payload: {
+          artworkId,
+          artworkInfo,
+          baseDir: downloadPath
+        }
+      })
+      added++
+    } catch (e) {
+      console.error(`获取作品 ${artworkId} 信息失败:`, e)
+      failed.push(artworkId)
+    }
+  }
+  if (failed.length) tip?.error(`有 ${failed.length} 部作品未能加入下载队列（${failed.join('、')}）`)
+  else tip?.success(`已加入下载队列：${added} 部`)
 }
 async function searchArtworks(keyword, page = 1) {
   const res = await pixiv.searchByPage(keyword, page)
   return (res?.data || []).map((_) => _.id)
 }
-async function downloadArtwork(artworkId) {
-  addToQueue([artworkId])
+async function downloadArtwork(artworkId, tip) {
+  addToQueue([artworkId], tip)
 }
-async function downloadIllusts(authorId) {
+async function downloadIllusts(authorId, tip) {
   const profile = await pixiv.getArtworksByUserId(authorId)
-  const artworkIds = profile.illusts
-  addToQueue(artworkIds)
+  addToQueue(profile.illusts, tip)
 }
-async function downloadAllMedia(authorName, authorId) {
+/** 作者"漫画"页签下的全部漫画作品；某部系列漫画的各话另见 downloadManga */
+async function downloadMangas(authorId, tip) {
   const profile = await pixiv.getArtworksByUserId(authorId)
-  const artworkIds = profile.illusts.concat(profile.manga)
-  addToQueue(artworkIds)
+  addToQueue(profile.manga, tip)
+}
+/** 作者的全部作品：插画 + 漫画 */
+async function downloadAllMedia(authorName, authorId, tip) {
+  const profile = await pixiv.getArtworksByUserId(authorId)
+  addToQueue(profile.illusts.concat(profile.manga), tip)
 }
 // 追更：从新到旧遍历，连续5个已下载则结束
 async function downloadNewMedia(authorName, authorId, onProgress) {
@@ -58,10 +83,9 @@ async function downloadNewMedia(authorName, authorId, onProgress) {
   addToQueue(newIds)
   return newIds.length
 }
-async function downloadManga(mangaId) {
+async function downloadManga(mangaId, tip) {
   const mangaInfo = await pixiv.getMangaInfo(mangaId)
-  const artworkIds = mangaInfo.series
-  addToQueue(artworkIds)
+  addToQueue(mangaInfo.series, tip)
 }
 async function fetchArtworks(authorId) {
   // 获取作品集
@@ -136,14 +160,26 @@ import { extractFromUrl } from '@renderer/plugins/site-utils/utils.js'
 const siteView = {
   url: 'https://www.pixiv.net/',
   updateStatus(currentUrl) {
+    // 用户主页各页签按子路径精确区分：
+    //   /users/<id>               主页：插画 + 漫画
+    //   /users/<id>/artworks      全部作品：插画 + 漫画
+    //   /users/<id>/illustrations 插画
+    //   /users/<id>/manga         漫画
+    // 其余页面沿用关键字匹配：单作品 /artworks/<id>、系列漫画 /series/<id>
+    const userPage = /\/users\/(\d+)(\/[^?#]*)?/i.exec(currentUrl)
+    const userTab = (userPage?.[2] || '').replace(/\/+$/, '').toLowerCase()
+    const userTabTypes = { '': 'all', '/artworks': 'all', '/illustrations': 'illusts', '/manga': 'manga' }
+
     let downloadType = null
     let canDownload = true
-    if (currentUrl.includes('artworks')) {
+    if (userPage && Object.hasOwn(userTabTypes, userTab)) {
+      downloadType = userTabTypes[userTab]
+    } else if (currentUrl.includes('artworks')) {
       downloadType = 'artwork'
     } else if (currentUrl.includes('illustrations')) {
       downloadType = 'illusts'
     } else if (currentUrl.includes('series')) {
-      downloadType = 'managa'
+      downloadType = 'series'
     } else {
       canDownload = false
     }
@@ -159,15 +195,18 @@ const siteView = {
     if (extra.downloadType === 'artwork') {
       const artworkId = extractFromUrl(getCurrentUrl(), 'artworks')
       if (!artworkId) throw new Error('未获取到作品ID')
-      await downloadArtwork(artworkId)
-    } else if (extra.downloadType === 'illusts') {
-      const userId = extractFromUrl(getCurrentUrl(), 'users')
-      if (!userId) throw new Error('未获取到用户ID')
-      await downloadIllusts(userId)
-    } else if (extra.downloadType === 'managa') {
+      await downloadArtwork(artworkId, tip)
+    } else if (extra.downloadType === 'series') {
       const mangaId = extractFromUrl(getCurrentUrl(), 'series')
       if (!mangaId) throw new Error('未获取到漫画ID')
-      await downloadManga(mangaId)
+      await downloadManga(mangaId, tip)
+    } else {
+      // 其余都是"某位作者的作品集"，作者 ID 取自用户主页 URL
+      const userId = extractFromUrl(getCurrentUrl(), 'users')
+      if (!userId) throw new Error('未获取到用户ID')
+      if (extra.downloadType === 'illusts') await downloadIllusts(userId, tip)
+      else if (extra.downloadType === 'manga') await downloadMangas(userId, tip)
+      else await downloadAllMedia(undefined, userId, tip)
     }
   },
   async addSpecialAttention({ getCurrentUrl, tip }) {
@@ -187,6 +226,7 @@ export default {
   siteView,
   downloadArtwork,
   downloadIllusts,
+  downloadMangas,
   downloadAllMedia,
   downloadNewMedia,
   downloadManga,
