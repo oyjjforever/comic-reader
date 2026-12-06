@@ -88,7 +88,8 @@ function determineMediaType(files: FileInfo[]): 'image' | 'video' | 'mixed' | 'e
 const DIRECT_FILE_EXTENSIONS = [...IMAGE_EXTENSIONS, ...VIDEO_EXTENSIONS, '.pdf', '.epub']
 
 /**
- * 判断路径是否为受支持的媒体/文档文件
+ * 判断路径是否为受支持的媒体/文档文件。
+ * 只认扩展名；是否真是文件见 isMediaFile
  */
 function isMediaFilePath(p: string): boolean {
     const dot = p.lastIndexOf('.')
@@ -96,10 +97,24 @@ function isMediaFilePath(p: string): boolean {
     return DIRECT_FILE_EXTENSIONS.includes(p.substring(dot).toLowerCase())
 }
 
+/**
+ * 路径是否为真实存在的媒体/文档文件。
+ * 不能只看扩展名：作品文件夹的名字也可能以图片 / 视频扩展名结尾（如 Pixiv 动图作品
+ * "xxx.gif"，文件夹里是转存后的 mp4），按扩展名一刀切会把它当成一张图片，封面和打开都会出错
+ */
+async function isMediaFile(p: string): Promise<boolean> {
+    if (!isMediaFilePath(p)) return false
+    try {
+        return fs.statSync(p).isFile()
+    } catch {
+        return false
+    }
+}
+
 async function getFolderInfo(path: string, sortOptions?: SortOptions): Promise<FolderInfo> {
     try {
         // 文件路径（如书架散图）：返回文件信息，封面即自身路径
-        if (isMediaFilePath(path)) {
+        if (await isMediaFile(path)) {
             return await getFileInfo(path)
         }
         // 先获取文件夹信息

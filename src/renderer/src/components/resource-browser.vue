@@ -1052,11 +1052,11 @@ const applyTagFilter = debounce(async () => {
         return base
       })
       allItems = allItems.concat(ratedItems)
-      // 渐进式补全封面等详情（文件条目用 getFileInfo，文件夹条目用 loadFolderDetails）
+      // 渐进式补全封面等详情：文件模块用 getFileInfo；其余统一交给 loadFolderDetails——
+      // 它按路径的真实类型返回（单文件返回文件信息，文件夹返回文件夹信息）。不能按扩展名分流：
+      // 名字以 .gif 等结尾的文件夹（Pixiv 动图作品）会被当成文件，封面取到文件夹自身
       const getDetail = (p: string) =>
-        isFileModule || isImageFilePath(p)
-          ? window.media.getFileInfo(p)
-          : window.media.loadFolderDetails(p)
+        isFileModule ? window.media.getFileInfo(p) : window.media.loadFolderDetails(p)
       loadDetailsProgressively(ratedItems, ratedItems, getDetail)
     }
 
@@ -1956,9 +1956,12 @@ const onMoveTaskFinished = (
   }
 }
 
-// 判定移动条目是否为单文件卡片：FileInfo 带 extension 字段直接判定，
-// 收藏/评分视图重建的条目缺该字段时按图片扩展名兜底（其余走队列路径，行为不变）
-const isFileCard = (item: any) => !!item.extension || isImageFilePath(item.fullPath)
+// 判定移动条目是否为单文件卡片：FileInfo 带 extension 字段直接判定；
+// 详情未加载的条目（没有 contentType，如收藏 / 评分视图刚重建的）按图片扩展名兜底；
+// 已加载详情的文件夹条目一律按文件夹处理，即使名字以图片扩展名结尾
+// （Pixiv 动图作品文件夹 "xxx.gif"），其余走队列路径，行为不变
+const isFileCard = (item: any) =>
+  !!item.extension || (item.contentType === undefined && isImageFilePath(item.fullPath))
 
 // 单文件直移：逐文件 movePath + 关联记录迁移，返回成功列表与失败数（同步执行，不走任务队列）
 const moveFilesDirectly = async (

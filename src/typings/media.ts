@@ -98,7 +98,10 @@ export function toMediaItem(folder: FolderInfo, source: MediaSource = 'local'): 
   } else if (contentType === 'epub' || contentType === 'ebook') {
     kind = 'epub'
   } else {
-    kind = kindFromExtension(folder.fullPath)
+    // 其余已知内容的文件夹（混合 / 未知类型等）按文件夹打开，不看文件夹名字的扩展名——
+    // 名字以 .gif / .mp4 等结尾的文件夹并不因此成为文件；
+    // 详情尚未加载、没有内容类型的占位条目只能先按路径扩展名猜
+    kind = contentType === undefined ? kindFromExtension(folder.fullPath) : 'comic'
   }
 
   const state =
