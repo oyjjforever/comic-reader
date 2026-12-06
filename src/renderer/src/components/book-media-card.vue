@@ -22,7 +22,9 @@
           @load="onImageLoad"
           @error="onImageError"
         />
-        <div v-else-if="isLoadingCover" class="placeholder-cover">
+        <!-- 详情未到（state=loading）时也走"加载中"：封面逻辑对 loading 态直接跳过，
+             只看 isLoadingCover 会落到"无封面"，网格里先闪一排"无封面"再被封面替掉 -->
+        <div v-else-if="isLoadingCover || item.state === 'loading'" class="placeholder-cover">
           <n-icon :component="FolderIcon" size="32" />
           <div class="placeholder-text">加载中...</div>
         </div>

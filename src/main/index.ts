@@ -279,6 +279,9 @@ function createWindow(): void {
     minWidth: 1024,
     minHeight: 720,
     show: false,
+    // 首帧上屏前的窗口底色：取深色主题的侧栏色（= styles/theme.css 的 --ui-rail），
+    // 默认的白底会在页面画出来之前闪一下白
+    backgroundColor: '#322f3b',
     autoHideMenuBar: true,
     frame: false,
     transparent: false,
@@ -592,6 +595,8 @@ app.whenReady().then(async () => {
         minWidth: 1024,
         minHeight: 720,
         show: false,
+        // 同 createWindow：首帧前不闪白
+        backgroundColor: '#322f3b',
         autoHideMenuBar: true,
         frame: false,
         transparent: false,

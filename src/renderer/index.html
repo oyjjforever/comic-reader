@@ -8,10 +8,300 @@
       http-equiv="Content-Security-Policy"
       content="script-src 'self' 'unsafe-eval';worker-src 'self''unsafe-eval'"
     /> -->
+    <!-- 启动画面的主题要在首帧之前定好：读渲染层写入的镜像（见 composables/use-theme.ts
+         的 applyThemeAttribute），浅色主题不会先深后浅 -->
+    <script>
+      try {
+        if (localStorage.getItem('uiTheme') === 'light') {
+          document.documentElement.dataset.theme = 'light'
+        }
+      } catch (e) {
+        /* localStorage 不可用时按默认深色 */
+      }
+    </script>
+    <!-- 启动画面样式。必须内联在首帧关键路径上，且只用纯色 + 不透明度动画：
+         首帧用到的每种绘制效果（模糊 / 渐变 / 阴影 / 蒙版）都要 GPU 现编一份 shader，
+         整屏加起来约 350ms，会把这块画面一起拖到真实界面那一刻才上屏 -->
+    <style>
+      #boot-splash {
+        /* 0.999：画面上等同不透明，但不算"不透明层"——下面的真实界面不会被合成器
+           当作完全遮挡而跳过栅格化，首帧的 shader 编译在它背后进行 */
+        position: fixed;
+        inset: 0;
+        z-index: 2147483000;
+        display: flex;
+        overflow: hidden;
+        background: var(--ui-rail, #322f3b);
+        opacity: 0.999;
+        pointer-events: none;
+        --boot-splash-fade: 240ms;
+      }
+      #boot-splash.is-leaving {
+        opacity: 0;
+        transition: opacity var(--boot-splash-fade) ease-out;
+      }
+      /* 启动画面内部的轻量重置。用 :where() 把优先级压到零：下面各部件的 class 规则
+         要能设自己的 margin / padding / flex 属性 */
+      :where(#boot-splash, #boot-splash *) {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+        flex-shrink: 0;
+      }
+
+      /* 左侧图标栏 */
+      .bs-rail {
+        width: 80px;
+        height: 100%;
+        padding: 13px 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 14px;
+      }
+      .bs-logo {
+        width: 48px;
+        height: 48px;
+        border-radius: 50%;
+        margin-bottom: 26px;
+        background: rgba(var(--ui-overlay-rgb, 255, 255, 255), 0.1);
+      }
+      .bs-slot {
+        width: 48px;
+        height: 48px;
+        border-radius: 12px;
+        background: rgba(var(--ui-overlay-rgb, 255, 255, 255), 0.07);
+      }
+      .bs-slot--bottom {
+        margin-top: auto;
+      }
+
+      /* 右侧：顶栏 + 画布 */
+      .bs-main {
+        flex: 1;
+        min-width: 0;
+        height: 100%;
+        padding: 0 6px 0 0;
+        display: flex;
+        flex-direction: column;
+      }
+      .bs-header {
+        height: 30px;
+      }
+      .bs-canvas {
+        flex: 1;
+        min-height: 0;
+        padding: 8px 8px 0;
+        border-radius: 20px;
+        background: var(--ui-canvas, #4a4656);
+        display: flex;
+        flex-direction: column;
+      }
+      .bs-navbar {
+        height: 60px;
+        padding: 0 20px;
+        border-radius: 16px;
+        background: rgba(var(--ui-panel-rgb, 26, 24, 32), 0.75);
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .bs-chip {
+        display: block;
+        height: 24px;
+        border-radius: 6px;
+        background: rgba(var(--ui-overlay-rgb, 255, 255, 255), 0.08);
+      }
+      .bs-tabs {
+        display: flex;
+        gap: 6px;
+      }
+      .bs-tabs .bs-chip {
+        width: 56px;
+      }
+      /* 激活的视图按钮：品牌橙实底（与首页一致） */
+      .bs-tabs .bs-chip:first-child {
+        background: #ff9205;
+      }
+      .bs-search {
+        flex: 1;
+        max-width: 28rem;
+        height: 34px;
+        margin: 0 auto;
+        border-radius: 6px;
+        background: rgba(var(--ui-overlay-rgb, 255, 255, 255), 0.08);
+      }
+      .bs-actions {
+        display: flex;
+        gap: 8px;
+      }
+      .bs-actions .bs-chip {
+        width: 52px;
+      }
+
+      /* 目录树 + 网格骨架 */
+      .bs-body {
+        flex: 1;
+        min-height: 0;
+        padding: 8px 0;
+        display: flex;
+        gap: 10px;
+        overflow: hidden;
+      }
+      .bs-side {
+        width: 20%;
+        min-width: 240px;
+        padding: 19px 10px 0;
+        border-radius: 16px 0 0 16px;
+        background: rgba(var(--ui-panel-rgb, 26, 24, 32), 0.75);
+        display: flex;
+        flex-direction: column;
+        /* 行距 30 = 真实目录树节点的行距；第二行对应收藏分组下的第一个资源根
+           （分组标题下方间距更大），都与真实树对齐 */
+        gap: 16px;
+        overflow: hidden;
+      }
+      .bs-line {
+        height: 14px;
+        border-radius: 6px;
+        background: rgba(var(--ui-overlay-rgb, 255, 255, 255), 0.1);
+      }
+      .bs-line:nth-child(2) {
+        margin-top: 14px;
+      }
+      .bs-line:nth-child(4n + 1) {
+        width: 62%;
+      }
+      .bs-line:nth-child(4n + 2) {
+        width: 78%;
+      }
+      .bs-line:nth-child(4n + 3) {
+        width: 54%;
+        margin-left: 12%;
+      }
+      .bs-line:nth-child(4n + 4) {
+        width: 70%;
+        margin-left: 12%;
+      }
+      /* 列数 / 行高 / 间距与真实网格一致（尺寸来自 theme.css 的 --grid-cell-*），
+         换成真实卡片时占位不跳动 */
+      .bs-grid {
+        flex: 1;
+        min-width: 0;
+        /* 右侧 18 = 网格自身的 10 + 真实网格给滚动条预留的 8（scrollbar-gutter: stable） */
+        padding: 1px 18px 5px 0;
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(var(--grid-cell-w, 220px), 1fr));
+        grid-auto-rows: var(--grid-cell-h, 259px);
+        gap: var(--grid-cell-gap, 10px);
+        align-content: start;
+        overflow: hidden;
+      }
+      .bs-card {
+        width: 100%;
+        height: 100%;
+        border-radius: 12px;
+        background: rgba(var(--ui-panel-rgb, 26, 24, 32), 0.55);
+      }
+      .bs-pulse {
+        animation: bs-breathe 1.4s ease-in-out infinite alternate;
+      }
+      @keyframes bs-breathe {
+        from {
+          opacity: 0.55;
+        }
+        to {
+          opacity: 1;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .bs-pulse {
+          animation: none;
+        }
+        #boot-splash.is-leaving {
+          transition: none;
+        }
+      }
+    </style>
   </head>
 
   <body>
     <div id="app"></div>
+
+    <!-- 启动画面：首页首屏就绪前盖住整屏（纯色骨架，布局对齐首页外壳）。
+         撤下逻辑见 utils/boot-splash.ts -->
+    <div id="boot-splash" aria-hidden="true">
+      <div class="bs-rail">
+        <div class="bs-logo"></div>
+        <div class="bs-slot"></div>
+        <div class="bs-slot"></div>
+        <div class="bs-slot"></div>
+        <div class="bs-slot"></div>
+        <div class="bs-slot"></div>
+        <div class="bs-slot bs-slot--bottom"></div>
+        <div class="bs-slot"></div>
+        <div class="bs-slot"></div>
+      </div>
+      <div class="bs-main">
+        <div class="bs-header"></div>
+        <div class="bs-canvas">
+          <div class="bs-navbar">
+            <div class="bs-tabs">
+              <div class="bs-chip"></div>
+              <div class="bs-chip"></div>
+              <div class="bs-chip"></div>
+              <div class="bs-chip"></div>
+              <div class="bs-chip"></div>
+            </div>
+            <div class="bs-search"></div>
+            <div class="bs-actions">
+              <div class="bs-chip"></div>
+              <div class="bs-chip"></div>
+              <div class="bs-chip"></div>
+            </div>
+          </div>
+          <div class="bs-body">
+            <!-- 目录树行 / 卡片位由下面的脚本按固定数量补齐 -->
+            <div class="bs-side"></div>
+            <div class="bs-grid"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <script>
+      // 启动画面只服务于从首页启动的窗口：其它路由（剪贴板弹窗等）直接撤掉。
+      // 兜底定时器保证数据路径异常时也不会一直盖着（正常由 resource-browser 撤出）
+      ;(function () {
+        var el = document.getElementById('boot-splash')
+        var path = location.hash.replace(/^#/, '').split('?')[0]
+        var isHome = path === '' || path === '/' || path === '/video'
+        if (!isHome || !el) {
+          if (el) el.remove()
+          return
+        }
+        // 占位块数量：够铺满大窗口（约 8 列 × 6 行的卡片、36 行目录），多出的被裁掉不绘制。
+        // 数量须与 resource-browser.vue 的加载骨架一致，两者交接时占位才对得上
+        var lines = el.querySelector('.bs-side')
+        var grid = el.querySelector('.bs-grid')
+        var frag = document.createDocumentFragment()
+        for (var i = 0; i < 36; i++) {
+          var line = document.createElement('div')
+          line.className = 'bs-line bs-pulse'
+          frag.appendChild(line)
+        }
+        lines.appendChild(frag)
+        frag = document.createDocumentFragment()
+        for (var j = 0; j < 48; j++) {
+          var card = document.createElement('div')
+          card.className = 'bs-card bs-pulse'
+          frag.appendChild(card)
+        }
+        grid.appendChild(frag)
+        setTimeout(function () {
+          if (el.isConnected) el.remove()
+        }, 6000)
+      })()
+    </script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

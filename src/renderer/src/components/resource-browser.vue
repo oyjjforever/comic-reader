@@ -149,6 +149,16 @@
               </div>
             </template>
 
+            <!-- 目录树骨架：首份数据到位前用纯色行占位。此时不渲染 n-tree，否则会先
+                 露出它的 "No Data" 空态（资源根总会产出节点，data 为空只可能是还没加载） -->
+            <div
+              v-else-if="currentViewMode === 'folders' && tree.data.length === 0"
+              class="tree-skeleton"
+              aria-hidden="true"
+            >
+              <div v-for="i in SKELETON_ROWS" :key="i" class="tree-skeleton__row"></div>
+            </div>
+
             <!-- 文件夹树视图（treeKey 作 key：收藏分组内节点与原树同路径，用 bm: 前缀避免重复 key） -->
             <n-tree
               v-else-if="currentViewMode === 'folders'"
@@ -235,13 +245,20 @@
               未读{{ unreadDownloadCount > 0 ? ` ${unreadDownloadCount}` : '' }}
             </n-tag>
           </div>
-          <div v-if="isLoading" class="loading-overlay">
-            <n-spin size="large">
-              <template #description> 正在加载... </template>
-            </n-spin>
+          <!-- 加载骨架：纯色卡片位占位（原先是一层带模糊的遮罩 + 菊花，首屏从未真正显示过）。
+               与下面的 .grid-view 同在 .content-area 第 2 行的同一格：网格挂载后骨架盖在它上面
+               淡出（见 fadeOutGridSkeleton） -->
+          <div
+            v-if="showGridSkeleton || gridSkeletonLeaving"
+            ref="gridSkeletonEl"
+            class="grid-skeleton"
+            :class="{ 'is-leaving': gridSkeletonLeaving }"
+            aria-hidden="true"
+          >
+            <div v-for="i in SKELETON_CARDS" :key="i" class="grid-skeleton__card"></div>
           </div>
           <div
-            v-else
+            v-if="!showGridSkeleton"
             ref="gridViewEl"
             class="grid-view"
             :class="{ 'fade-top': !gridAtTop, 'fade-bottom': !gridAtBottom }"
@@ -368,7 +385,7 @@ import {
   Copy24Regular,
   Rename20Regular
 } from '@vicons/fluent'
-import { NButton, NIcon, NButtonGroup, NSpin, NInput, useMessage, useDialog } from 'naive-ui'
+import { NButton, NIcon, NButtonGroup, NInput, useMessage, useDialog } from 'naive-ui'
 import { debounce } from 'lodash'
 import { ref, reactive, onMounted, onBeforeUnmount, watch, nextTick, h } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -376,6 +393,10 @@ import { useSettingStore } from '@renderer/plugins/store'
 import { queue } from '@renderer/plugins/store/downloadQueue'
 import siteUtils from '@renderer/plugins/site-utils/index.js'
 import { extractShareKeyword, normalizeForMatch } from '@renderer/utils/share-match'
+import {
+  prefersReducedMotion,
+  revealBootSplash
+} from '@renderer/utils/boot-splash'
 import type { RandomScope } from '@renderer/composables/use-media-open'
 
 interface ResourceBrowserProps {
@@ -481,6 +502,78 @@ const isGridReady = ref(false)
 // 标签筛选加载状态
 const isTagFilterLoading = ref(false)
 
+// 网格加载骨架的显示条件：数据加载中；或收藏视图首次加载——标签筛选的数据是异步补的，
+// 这段时间网格还是空的，不盖住会先露出"没有找到匹配的内容"。已有内容时再次筛选
+// 维持原样，不闪骨架
+const showGridSkeleton = computed(
+  () => isLoading.value || (isTagFilterLoading.value && grid.filterRows.length === 0)
+)
+// 骨架占位块数量：够铺满大窗口（约 8 列 × 6 行的卡片、36 行目录），多出的被裁掉不绘制。
+// 与 index.html 启动画面的数量一致，两者交接时占位才对得上
+const SKELETON_ROWS = 36
+const SKELETON_CARDS = 48
+
+// 网格骨架 → 网格的过渡：网格挂到骨架原来的位置后，骨架盖在它上面原地淡出 150ms 再移除
+// （目录树不做：骨架行很淡，直接换看不出接缝）。
+// 用 rAF 的时间戳推进而不是 CSS 动画：内容首帧要等 GPU 编完 shader 才上屏，按墙上时钟走的
+// CSS 动画会在画面还看不见的时候就跑完；两帧之间被卡住时 rAF 从恢复的那一帧重新计时，
+// 淡变正好接在内容帧上屏之后。也不让网格自己淡入——那要在首帧把 3D 卡片压平重新栅格化，
+// 而且淡入一开始、骨架下面露出的是空画布
+const SKELETON_FADE_MS = 150
+const SKELETON_FADE_WATCHDOG_MS = 3000
+const gridSkeletonEl = ref<HTMLElement>()
+const gridSkeletonLeaving = ref(false)
+let gridSkeletonFadeFrame = 0
+let gridSkeletonFadeWatchdog = 0
+
+function fadeOutGridSkeleton(): void {
+  const el = gridSkeletonEl.value
+  if (!el) {
+    gridSkeletonLeaving.value = false
+    return
+  }
+  let startedAt = -1
+  let last = -1
+  const tick = (now: number) => {
+    // 骨架已经不在页面里（组件卸载）：停止
+    if (!el.isConnected) return
+    if (startedAt < 0 || now - last > SKELETON_FADE_MS) startedAt = now
+    last = now
+    const t = Math.min(1, (now - startedAt) / SKELETON_FADE_MS)
+    el.style.opacity = String(1 - t)
+    if (t < 1) {
+      gridSkeletonFadeFrame = requestAnimationFrame(tick)
+    } else {
+      gridSkeletonLeaving.value = false
+    }
+  }
+  gridSkeletonFadeFrame = requestAnimationFrame(tick)
+  // rAF 不来（窗口被完全遮挡等）时的兜底：骨架不能一直盖着网格
+  gridSkeletonFadeWatchdog = window.setTimeout(
+    () => (gridSkeletonLeaving.value = false),
+    SKELETON_FADE_WATCHDOG_MS
+  )
+}
+
+function cancelGridSkeletonFade(): void {
+  cancelAnimationFrame(gridSkeletonFadeFrame)
+  clearTimeout(gridSkeletonFadeWatchdog)
+  if (gridSkeletonEl.value) gridSkeletonEl.value.style.opacity = ''
+}
+
+watch(showGridSkeleton, (loading, wasLoading) => {
+  if (loading) {
+    // 淡出途中又开始加载：骨架回到常驻态，别淡没了
+    cancelGridSkeletonFade()
+    gridSkeletonLeaving.value = false
+    return
+  }
+  if (!wasLoading || prefersReducedMotion()) return
+  gridSkeletonLeaving.value = true
+  // 等这一轮渲染把网格挂出来之后再去驱动骨架
+  nextTick(fadeOutGridSkeleton)
+})
+
 // 数据状态
 const tree = reactive<{ data: any[]; currentNode: any; currentKey: string }>({
   data: [],
@@ -538,17 +631,13 @@ const isSidebarHidden = computed(() => {
   return _isSidebarHidden.value || ['history', 'downloads'].includes(currentViewMode.value)
 })
 
-const refreshFolderData = () => {
+const refreshFolderData = async () => {
   if (props.resourcePaths && props.resourcePaths.length > 0) {
-    fetchTreeData()
-    if (tree.currentKey) {
-      fetchGridData(tree.currentKey)
-    } else {
-      // 默认加载第一个路径的内容
-      const firstPath = props.resourcePaths[0]
-      fetchGridData(firstPath)
-      tree.currentKey = firstPath
-    }
+    // 树与网格并行，这里只等网格：refresh() 靠它把 isLoading 维持到首屏数据到位。
+    // （以前两者都不等，isLoading 在同一个 tick 里就被 refresh 的 finally 清掉，
+    // 加载态从未真正显示过，首屏直接露出空态文案）
+    void fetchTreeData()
+    await fetchGridData(tree.currentKey || props.resourcePaths[0])
   }
 }
 
@@ -806,7 +895,9 @@ const getFavorites = async () => {
   try {
     // 加载标签列表
     await loadTags()
-    applyTagFilter()
+    // 视图整体加载时直接执行筛选，不走 500ms 防抖：否则这段时间网格是空的，
+    // 会先露出"没有找到匹配的内容"
+    await runTagFilter()
   } catch (error: any) {
     message.error(`获取收藏失败: ${error.message}`)
   }
@@ -986,8 +1077,8 @@ const toggleAllTags = async () => {
   applyTagFilter()
 }
 
-// 应用标签筛选
-const applyTagFilter = debounce(async () => {
+// 应用标签筛选（真正执行的部分；点击标签等交互入口走下面带防抖的 applyTagFilter）
+const runTagFilter = async () => {
   if (currentViewMode.value !== 'favorites') return
   // 如果正在加载中，忽略操作
   if (isTagFilterLoading.value) return
@@ -1116,7 +1207,9 @@ const applyTagFilter = debounce(async () => {
   } finally {
     isTagFilterLoading.value = false
   }
-}, 500)
+}
+// 交互入口：500ms 防抖
+const applyTagFilter = debounce(runTagFilter, 500)
 
 // 打开标签管理对话框
 const openTagManager = () => {
@@ -1263,8 +1356,8 @@ const handleScroll = (event: Event) => {
   }
 }
 
-// 数据/视图切换后重新绑定并判定（grid-view 随 loading/视图重建，滚动容器会换新元素）
-watch([() => grid.filterRows, isLoading, currentViewMode], () => {
+// 数据/视图切换后重新绑定并判定（grid-view 随加载/视图重建，滚动容器会换新元素）
+watch([() => grid.filterRows, showGridSkeleton, currentViewMode], () => {
   nextTick(bindGridScroller)
 })
 
@@ -1323,63 +1416,14 @@ const onSearchTreeExpandedUpdate = (keys: Array<string | number>) => {
   searchExpandedKeys.value = keys as string[]
 }
 
-// 加载树（支持多个根路径）
-const fetchTreeData = async () => {
-  if (!props.resourcePaths || props.resourcePaths.length === 0) return
-  try {
-    // 并行加载各根路径，保持输入顺序
-    const rootNodes = await Promise.all(
-      (props.resourcePaths.filter(Boolean) as string[]).map(async (path) => {
-        try {
-          const treeData = await props.provideTree(path)
-
-          // 并行检查每个顶层节点是否已被收藏
-          await Promise.all(
-            treeData.map(async (node) => {
-              try {
-                node.isBookmarked = await window.tag.isFolderTagged(node.fullPath, props.namespace)
-              } catch (error) {
-                console.warn(`Failed to check bookmark status for ${node.fullPath}:`, error)
-                node.isBookmarked = false
-              }
-            })
-          )
-
-          assignTreeKeys(treeData)
-          return {
-            name: path,
-            fullPath: path,
-            treeKey: path,
-            isRoot: true,
-            // 资源根同理：无可显示子节点（如书架口径下作品直接放在根下、全被过滤）不渲染空箭头
-            isLeaf: treeData.length === 0,
-            children: treeData
-          }
-        } catch (error: any) {
-          console.warn(`Failed to load tree for path ${path}:`, error)
-          // 即使某个路径加载失败，仍然添加根节点（无子节点）
-          return {
-            name: path,
-            fullPath: path,
-            treeKey: path,
-            isRoot: true,
-            children: []
-          }
-        }
-      })
-    )
-
-    tree.data = rootNodes
-    // 收藏分组置顶（所有资源树上方）
-    loadBookmarkGroup()
-  } catch (error: any) {
-    message.error(`获取文件夹失败: ${error.message}`)
-  }
-}
-
 // 收藏分组：虚拟根节点汇总全部文件夹标签，显示在所有资源树上方
 const BOOKMARK_GROUP_KEY = '__bookmarked_group__'
-const loadBookmarkGroup = async () => {
+
+/**
+ * 取收藏分组节点（不改动树）。返回 null = 没有文件夹标签；读取失败返回 undefined
+ * （与"没有收藏"区分：调用方保留原有分组不动）
+ */
+const buildBookmarkGroup = async (): Promise<any | null | undefined> => {
   try {
     const folderTags = (await window.tag.getFolderTags(undefined, props.namespace)) || []
     const children = folderTags
@@ -1399,27 +1443,95 @@ const loadBookmarkGroup = async () => {
           isBookmarked: true
         }
       })
-
-    const index = tree.data.findIndex((n) => n.fullPath === BOOKMARK_GROUP_KEY)
-    if (children.length === 0) {
-      // 无收藏时移除分组节点
-      if (index > -1) tree.data.splice(index, 1)
-      return
-    }
-    if (index > -1) {
-      tree.data[index].children = children
-    } else {
-      tree.data.unshift({
-        name: '已收藏',
-        fullPath: BOOKMARK_GROUP_KEY,
-        treeKey: BOOKMARK_GROUP_KEY,
-        isRoot: true,
-        isBookmarkGroup: true,
-        children
-      })
+    if (children.length === 0) return null
+    return {
+      name: '已收藏',
+      fullPath: BOOKMARK_GROUP_KEY,
+      treeKey: BOOKMARK_GROUP_KEY,
+      isRoot: true,
+      isBookmarkGroup: true,
+      children
     }
   } catch (error) {
     console.warn('加载收藏分组失败:', error)
+    return undefined
+  }
+}
+
+// 收藏分组原地更新（收藏增删 / 改名 / 移动后调用）；无文件夹标签时移除分组节点
+const loadBookmarkGroup = async () => {
+  const group = await buildBookmarkGroup()
+  if (group === undefined) return
+  const index = tree.data.findIndex((n) => n.fullPath === BOOKMARK_GROUP_KEY)
+  if (group) {
+    if (index > -1) {
+      tree.data[index].children = group.children
+    } else {
+      tree.data.unshift(group)
+    }
+  } else if (index > -1) {
+    tree.data.splice(index, 1)
+  }
+}
+
+// 加载树（支持多个根路径）
+const fetchTreeData = async () => {
+  if (!props.resourcePaths || props.resourcePaths.length === 0) return
+  try {
+    // 资源根与收藏分组并行取，拿到后一次性赋值
+    const [rootNodes, bookmarkGroup] = await Promise.all([
+      // 并行加载各根路径，保持输入顺序
+      Promise.all(
+        (props.resourcePaths.filter(Boolean) as string[]).map(async (path) => {
+          try {
+            const treeData = await props.provideTree(path)
+
+            // 并行检查每个顶层节点是否已被收藏
+            await Promise.all(
+              treeData.map(async (node) => {
+                try {
+                  node.isBookmarked = await window.tag.isFolderTagged(
+                    node.fullPath,
+                    props.namespace
+                  )
+                } catch (error) {
+                  console.warn(`Failed to check bookmark status for ${node.fullPath}:`, error)
+                  node.isBookmarked = false
+                }
+              })
+            )
+
+            assignTreeKeys(treeData)
+            return {
+              name: path,
+              fullPath: path,
+              treeKey: path,
+              isRoot: true,
+              // 资源根同理：无可显示子节点（如书架口径下作品直接放在根下、全被过滤）不渲染空箭头
+              isLeaf: treeData.length === 0,
+              children: treeData
+            }
+          } catch (error: any) {
+            console.warn(`Failed to load tree for path ${path}:`, error)
+            // 即使某个路径加载失败，仍然添加根节点（无子节点）
+            return {
+              name: path,
+              fullPath: path,
+              treeKey: path,
+              isRoot: true,
+              children: []
+            }
+          }
+        })
+      ),
+      buildBookmarkGroup()
+    ])
+
+    // 收藏分组置顶（所有资源树上方），与资源根同一次赋值：树第一次渲染时分组就已就位，
+    // 不会等树画出来之后才插到顶部、把整棵树顶下去一格
+    tree.data = bookmarkGroup ? [bookmarkGroup, ...rootNodes] : rootNodes
+  } catch (error: any) {
+    message.error(`获取文件夹失败: ${error.message}`)
   }
 }
 
@@ -2460,6 +2572,12 @@ const isCardSelected = (folder: FolderInfo) => {
 // 事件与生命周期
 onMounted(async () => {
   refresh()
+  // 等自己这一帧渲染完就撤启动画面（index.html 的 #boot-splash）：让真实外壳 + 加载骨架
+  // 尽早露面，不等数据。合成器在新一帧画好之前会继续显示已上屏的旧帧，所以这里不需要
+  // 等"确实画出来了"——撤早了也只是多显示一会儿启动画面
+  await nextTick()
+  await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+  revealBootSplash()
 })
 
 // 暴露方法
@@ -2778,14 +2896,20 @@ $dot-overlay-bottom-light: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.o
 
   .content-area {
     flex: 1 1 0%;
-    display: flex;
-    flex-direction: column;
     overflow: hidden;
     position: relative;
+    /* 两行：筛选栏（仅最近下载视图有）+ 网格位。加载骨架与真实网格都放在第 2 行的同一格：
+       骨架淡出时盖在网格上、位置不变（交叉过渡见 grid-skeleton 的 is-leaving） */
+    display: grid;
+    grid-template:
+      auto minmax(0, 1fr) /
+      minmax(0, 1fr);
   }
 
   .grid-view {
-    flex: 1 1 0%;
+    grid-area: 2 / 1;
+    min-height: 0;
+    min-width: 0;
     overflow: hidden;
     position: relative;
     // border-radius: 16px 0 0 16px;
@@ -2827,13 +2951,13 @@ $dot-overlay-bottom-light: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.o
 
   /* 最近下载视图的筛选 tag 栏 */
   .view-filter-bar {
+    grid-area: 1 / 1;
     display: flex;
     align-items: center;
     gap: 8px;
     padding: 8px 16px;
     border-bottom: 1px solid rgba(255, 146, 5, 0.25);
     background: rgba(var(--ui-bar-rgb), 0.55);
-    flex-shrink: 0;
   }
 
   .empty-state {
@@ -3124,19 +3248,102 @@ $dot-overlay-bottom-light: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.o
     }
   }
 
-  /* 加载覆盖层样式 */
-  .loading-overlay {
-    position: absolute;
-    top: 0;
-    left: 0;
-    right: 0;
-    bottom: 0;
+  /* 加载骨架（目录树行 / 网格卡片位）：纯色块 + 不透明度呼吸。原先这里是"半透明纱 +
+     模糊 + 菊花"的遮罩——首屏用到的每种绘制效果（模糊 / 渐变 / 阴影）都要 GPU 现编
+     shader，会把真正的内容一起拖晚，加载态自己也得尽量便宜。
+     几何与 index.html 的启动画面（#boot-splash）保持一致，两者交接时不跳动 */
+
+  .tree-skeleton {
+    /* 高度钉为侧栏可视高度：骨架行数是按大窗口备的，不钉住会在侧栏里顶出一根滚动条 */
+    height: 100%;
     display: flex;
-    align-items: center;
-    justify-content: center;
-    background-color: var(--ui-scrim);
-    z-index: 1000;
-    backdrop-filter: blur(2px);
+    flex-direction: column;
+    /* 行距 30 = 真实目录树节点的行距；第二行对应收藏分组下的第一个资源根
+       （分组标题下方间距更大），都与真实树对齐 */
+    gap: 16px;
+    padding: 10px 2px 0;
+    overflow: hidden;
+
+    &__row {
+      // 定高容器里行不能被压扁（多出的行靠上面的 overflow 裁掉）
+      flex-shrink: 0;
+      height: 14px;
+      border-radius: 6px;
+      background: rgba(var(--ui-overlay-rgb), 0.1);
+      animation: rb-breathe 1.4s ease-in-out infinite alternate;
+
+      &:nth-child(2) {
+        margin-top: 14px;
+      }
+
+      &:nth-child(4n + 1) {
+        width: 62%;
+      }
+      &:nth-child(4n + 2) {
+        width: 78%;
+      }
+      &:nth-child(4n + 3) {
+        width: 54%;
+        margin-left: 12%;
+      }
+      &:nth-child(4n + 4) {
+        width: 70%;
+        margin-left: 12%;
+      }
+    }
+  }
+
+  .grid-skeleton {
+    grid-area: 2 / 1;
+    min-height: 0;
+    min-width: 0;
+    display: grid;
+    /* 列数 / 行高 / 间距同 virtual-grid 的网格（尺寸见 theme.css 的 --grid-cell-*） */
+    grid-template-columns: repeat(auto-fill, minmax(var(--grid-cell-w), 1fr));
+    grid-auto-rows: var(--grid-cell-h);
+    gap: var(--grid-cell-gap);
+    align-content: start;
+    /* 右侧 18 = 网格自身的 10 + 真实网格给滚动条预留的 8（scrollbar-gutter: stable） */
+    padding: 1px 18px 5px 0;
+    overflow: hidden;
+
+    /* 网格挂载后的淡出（is-leaving 由 JS 加上，透明度由 fadeOutGridSkeleton 逐帧写）：
+       盖住网格连同它上下边缘的淡出带（z-index 3）。色块保持半透明——下面的卡片隔着色块
+       隐约可见、随色块淡出亮起来；呼吸停在最浓一档，免得内容跟着一起闪 */
+    &.is-leaving {
+      z-index: 4;
+      pointer-events: none;
+
+      .grid-skeleton__card {
+        animation: none;
+      }
+    }
+
+    &__card {
+      width: 100%;
+      height: 100%;
+      border-radius: 12px;
+      background: rgba(var(--ui-panel-rgb), 0.55);
+      animation: rb-breathe 1.4s ease-in-out infinite alternate;
+    }
+  }
+}
+
+/* 骨架的呼吸：只动不透明度（骨架的淡出由 JS 逐帧写 opacity，不走关键帧） */
+@keyframes rb-breathe {
+  from {
+    opacity: 0.55;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* 网格的淡出在 JS 侧已直接跳过（prefersReducedMotion），这里只管呼吸 */
+  .home-container .tree-skeleton__row,
+  .home-container .grid-skeleton__card {
+    animation: none;
   }
 }
 

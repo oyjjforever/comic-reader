@@ -47,8 +47,6 @@
 
   /* 叠层（悬浮 / 选中 / 弱填充 / 描边 / 分隔线）：深色 = 白色半透明 */
   --ui-overlay-rgb: 255, 255, 255;
-  /* 遮罩层底（加载中盖住内容的薄纱） */
-  --ui-scrim: rgba(20, 19, 25, 0.7);
 
   /* 文本 */
   --ui-text-title: #ece8f3;
@@ -90,6 +88,51 @@
   --ui-scroll: rgba(255, 146, 5, 0.45);
   --ui-scroll-hover: rgba(255, 146, 5, 0.7);
   --ui-scroll-ring: rgba(255, 220, 170, 0.25);
+
+  /* 网格卡片格子的尺寸（宽 / 高），供加载骨架与启动画面摆出和真实网格一致的占位。
+     镜像 responsive-virtual-grid.vue 按窗口宽度的断点（minItemWidth 160 + aspectRatio 0.85，
+     高 = 宽 / 0.85 取整）；真实网格由 JS 计算，改那边时这里要同步 */
+  --grid-cell-w: 240px;
+  --grid-cell-h: 282px;
+  --grid-cell-gap: 10px;
+}
+
+@media (max-width: 1479.98px) {
+  :root {
+    --grid-cell-w: 220px;
+    --grid-cell-h: 259px;
+  }
+}
+
+@media (max-width: 1279.98px) {
+  :root {
+    --grid-cell-w: 210px;
+    --grid-cell-h: 247px;
+  }
+}
+
+@media (max-width: 1023.98px) {
+  :root {
+    --grid-cell-w: 180px;
+    --grid-cell-h: 212px;
+  }
+}
+
+/* 以下两档窗口最小宽度（1024）之内到不了，只为和网格的断点表对齐 */
+@media (max-width: 767.98px) {
+  :root {
+    --grid-cell-w: 160px;
+    --grid-cell-h: 188px;
+    --grid-cell-gap: 16px;
+  }
+}
+
+@media (max-width: 639.98px) {
+  :root {
+    --grid-cell-w: 140px;
+    --grid-cell-h: 165px;
+    --grid-cell-gap: 12px;
+  }
 }
 
 :root[data-theme='light'] {
@@ -125,7 +168,6 @@
 
   /* 叠层翻转为深紫灰半透明（与侧栏 / 弹窗皮肤同一色相） */
   --ui-overlay-rgb: 50, 47, 59;
-  --ui-scrim: rgba(244, 242, 247, 0.7);
 
   --ui-text-title: #1a1823;
   --ui-text: #26232f;

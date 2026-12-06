@@ -13,6 +13,13 @@ const CLICK_SLOP_PX = 8
 /** 把界面主题写到 <html data-theme>：全局令牌（styles/theme.css）据此翻转 */
 export function applyThemeAttribute(theme: UiTheme) {
   document.documentElement.dataset.theme = theme
+  // 同时留一份镜像给 index.html 的启动脚本：下次启动在首帧之前就按这个主题画启动画面。
+  // 键名与 index.html 内联脚本里读的一致
+  try {
+    localStorage.setItem('uiTheme', theme)
+  } catch {
+    /* localStorage 不可用时下次启动按默认深色 */
+  }
 }
 
 // 最近一次切换请求的目标主题。过渡回调要等浏览器拍完旧画面才执行，在那之前 store 里

@@ -32,10 +32,14 @@
         <div class="lid-edge lid-edge-top"></div>
         <div class="lid-edge lid-edge-bottom"></div>
 
+        <!-- 详情未到（state=loading）时也走"加载中"：封面逻辑对 loading 态直接跳过，
+             只看 isLoadingCover 会落到"无封面"，网格里先闪一排"无封面"再被封面替掉 -->
         <div v-if="coverImageSrc && !imageError" class="cover-art"></div>
         <div v-else class="placeholder-cover">
-          <n-icon :component="FolderIcon" :size="isLoadingCover ? 32 : 48" />
-          <div class="placeholder-text">{{ isLoadingCover ? '加载中...' : '无封面' }}</div>
+          <n-icon :component="FolderIcon" :size="isLoadingCover || item.state === 'loading' ? 32 : 48" />
+          <div class="placeholder-text">
+            {{ isLoadingCover || item.state === 'loading' ? '加载中...' : '无封面' }}
+          </div>
         </div>
 
         <!-- 盒盖四边横条：盖沿凸框模拟盒盖边框，随面板一起翻开，
