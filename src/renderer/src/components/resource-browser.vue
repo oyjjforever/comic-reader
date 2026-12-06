@@ -246,10 +246,10 @@
             </n-tag>
           </div>
           <!-- 加载骨架：纯色卡片位占位（原先是一层带模糊的遮罩 + 菊花，首屏从未真正显示过）。
-               与下面的 .grid-view 同在 .content-area 第 2 行的同一格：网格挂载后骨架盖在它上面
-               淡出（见 fadeOutGridSkeleton） -->
+               与下面的 .grid-view 同在 .content-area 第 2 行的同一格：网格挂载后骨架盖在它上面，
+               捂到封面就绪（isGridSkeletonHeld）再淡出（见 fadeOutGridSkeleton） -->
           <div
-            v-if="showGridSkeleton || gridSkeletonLeaving"
+            v-if="showGridSkeleton || isGridSkeletonHeld || gridSkeletonLeaving"
             ref="gridSkeletonEl"
             class="grid-skeleton"
             :class="{ 'is-leaving': gridSkeletonLeaving }"
@@ -513,18 +513,69 @@ const showGridSkeleton = computed(
 const SKELETON_ROWS = 36
 const SKELETON_CARDS = 48
 
-// 网格骨架 → 网格的过渡：网格挂到骨架原来的位置后，骨架盖在它上面原地淡出 150ms 再移除
+// 网格骨架 → 网格的过渡：网格挂到骨架原来的位置后，骨架盖在它上面原地淡出（约 150ms）再移除
 // （目录树不做：骨架行很淡，直接换看不出接缝）。
-// 用 rAF 的时间戳推进而不是 CSS 动画：内容首帧要等 GPU 编完 shader 才上屏，按墙上时钟走的
-// CSS 动画会在画面还看不见的时候就跑完；两帧之间被卡住时 rAF 从恢复的那一帧重新计时，
-// 淡变正好接在内容帧上屏之后。也不让网格自己淡入——那要在首帧把 3D 卡片压平重新栅格化，
-// 而且淡入一开始、骨架下面露出的是空画布
-const SKELETON_FADE_MS = 150
+// 按实际呈现的帧数推进，而不是墙上时钟：内容要等 GPU 画完才有新帧，中间一卡就是几百毫秒，
+// 按时钟走的 CSS 动画会在画面还停在旧帧的时候就跑完。淡出只减不增、卡顿后接着淡——
+// 不能在卡顿恢复时从头重淡：封面已经露出来之后再把骨架拉回不透明，看到的就是内容暗闪一下
+// （首屏出帧成簇，封面出现后还会再卡两三次）。也不让网格自己淡入——那要在首帧把 3D 卡片
+// 压平重新栅格化，而且淡入一开始、骨架下面露出的是空画布
+const SKELETON_FADE_FRAMES = 9
 const SKELETON_FADE_WATCHDOG_MS = 3000
 const gridSkeletonEl = ref<HTMLElement>()
 const gridSkeletonLeaving = ref(false)
 let gridSkeletonFadeFrame = 0
 let gridSkeletonFadeWatchdog = 0
+
+// 数据到位后先把骨架捂住，等详情落到卡片上、封面图解码完再淡出（isGridSkeletonHeld）。
+// 不捂的话骨架一撤，露出来的是一排深色的"加载中"卡面：首屏出帧成簇，要等几百毫秒
+// 封面才接上，中间就是一段发暗的卡片。只捂"详情渐进补全"这一条链路（fetchGridData 调
+// holdGridSkeletonUntil），并且有上限——详情多 / 磁盘慢时到点就撤，不让骨架赖着
+const SKELETON_HOLD_MAX_MS = 500
+const SKELETON_HOLD_COVER_WAIT_MS = 250
+const isGridSkeletonHeld = ref(false)
+// 待用的捂住（fetchGridData 登记，数据到位时取用）与正在显示的那一次（回调靠对象身份
+// 判断自己是否已被新一轮加载作废——不能用全局序号：连点目录时后一次登记会把序号顶掉，
+// 正在显示的那次就被误判成作废，骨架再也撤不掉）
+let pendingGridSkeletonHold: { released: Promise<void> } | null = null
+let activeGridSkeletonHold: { released: Promise<void> } | null = null
+
+/** 等网格里此刻已挂出的封面图解码完（隔两张 rAF：等详情落到卡片上、<img> 挂出来） */
+function waitForGridCovers(): Promise<void> {
+  return new Promise((resolve) => {
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        const pending = [
+          ...(gridViewEl.value?.querySelectorAll<HTMLImageElement>('img.cover-image') ?? [])
+        ].filter((img) => !img.complete)
+        if (pending.length === 0) {
+          resolve()
+          return
+        }
+        // 单张封面迟迟不加载（冷缓存读原图等）时不一直等
+        const timer = window.setTimeout(resolve, SKELETON_HOLD_COVER_WAIT_MS)
+        let left = pending.length
+        const done = (): void => {
+          if (--left <= 0) {
+            clearTimeout(timer)
+            resolve()
+          }
+        }
+        for (const img of pending) {
+          img.addEventListener('load', done, { once: true })
+          img.addEventListener('error', done, { once: true })
+        }
+      })
+    )
+  })
+}
+
+function holdGridSkeletonUntil(details: Promise<void>): void {
+  const cap = new Promise<void>((resolve) => window.setTimeout(resolve, SKELETON_HOLD_MAX_MS))
+  pendingGridSkeletonHold = {
+    released: Promise.race([details.then(() => waitForGridCovers()), cap]).catch(() => {})
+  }
+}
 
 function fadeOutGridSkeleton(): void {
   const el = gridSkeletonEl.value
@@ -532,14 +583,12 @@ function fadeOutGridSkeleton(): void {
     gridSkeletonLeaving.value = false
     return
   }
-  let startedAt = -1
-  let last = -1
-  const tick = (now: number) => {
+  let frames = 0
+  const tick = () => {
     // 骨架已经不在页面里（组件卸载）：停止
     if (!el.isConnected) return
-    if (startedAt < 0 || now - last > SKELETON_FADE_MS) startedAt = now
-    last = now
-    const t = Math.min(1, (now - startedAt) / SKELETON_FADE_MS)
+    frames++
+    const t = Math.min(1, frames / SKELETON_FADE_FRAMES)
     el.style.opacity = String(1 - t)
     if (t < 1) {
       gridSkeletonFadeFrame = requestAnimationFrame(tick)
@@ -561,17 +610,42 @@ function cancelGridSkeletonFade(): void {
   if (gridSkeletonEl.value) gridSkeletonEl.value.style.opacity = ''
 }
 
-watch(showGridSkeleton, (loading, wasLoading) => {
-  if (loading) {
-    // 淡出途中又开始加载：骨架回到常驻态，别淡没了
-    cancelGridSkeletonFade()
-    gridSkeletonLeaving.value = false
-    return
-  }
-  if (!wasLoading || prefersReducedMotion()) return
+// 开始淡出；系统开了"减少动画"时不留过渡，直接撤
+function startGridSkeletonFade(): void {
+  if (prefersReducedMotion()) return
   gridSkeletonLeaving.value = true
   // 等这一轮渲染把网格挂出来之后再去驱动骨架
   nextTick(fadeOutGridSkeleton)
+}
+
+watch(showGridSkeleton, (loading, wasLoading) => {
+  if (loading) {
+    // 淡出 / 捂住途中又开始加载：骨架回到常驻态，别淡没了；正在显示的那次捂住随之作废
+    // （它的回调靠对象身份认出来，直接返回），没人再登记的待用捂住一并丢弃
+    cancelGridSkeletonFade()
+    activeGridSkeletonHold = null
+    pendingGridSkeletonHold = null
+    isGridSkeletonHeld.value = false
+    gridSkeletonLeaving.value = false
+    return
+  }
+  if (!wasLoading) return
+  const hold = pendingGridSkeletonHold
+  pendingGridSkeletonHold = null
+  if (!hold) {
+    startGridSkeletonFade()
+    return
+  }
+  const active = { released: hold.released }
+  activeGridSkeletonHold = active
+  isGridSkeletonHeld.value = true
+  void hold.released.then(() => {
+    // 捂住期间又开始了一轮加载（已作废）：这一轮交给新的过渡
+    if (activeGridSkeletonHold !== active) return
+    activeGridSkeletonHold = null
+    isGridSkeletonHeld.value = false
+    startGridSkeletonFade()
+  })
 })
 
 // 数据状态
@@ -1242,7 +1316,9 @@ const fetchGridData = async (folderPath: string) => {
       }
       grid.rows = rows
       // 第二阶段：渐进式加载详细信息（仅文件夹条目需要补全详情）
-      loadDetailsProgressively(grid.rows, basicFolders)
+      const details = loadDetailsProgressively(grid.rows, basicFolders)
+      // 骨架捂到详情落到卡片上再撤
+      holdGridSkeletonUntil(details)
     }
     await query()
   } catch (error: any) {
