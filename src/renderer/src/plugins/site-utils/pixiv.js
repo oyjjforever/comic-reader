@@ -39,7 +39,36 @@ async function addToQueue(artworkIds, tip) {
   if (failed.length) tip?.error(`有 ${failed.length} 部作品未能加入下载队列（${failed.join('、')}）`)
   else tip?.success(`已加入下载队列：${added} 部`)
 }
+/**
+ * 关键字是作品 ID（纯数字）或作品页链接（…/artworks/<id>）时取出该 ID，否则返回 null
+ * @param {string} keyword 搜索关键字
+ * @returns {string|null} 作品 ID
+ */
+function parseArtworkId(keyword) {
+  const text = String(keyword || '').trim()
+  if (/^\d+$/.test(text)) return text
+  return /pixiv\.net\/artworks\/(\d+)/.exec(text)?.[1] ?? null
+}
+/**
+ * 按关键字搜索作品 ID。关键字是作品 ID 或作品页链接时直接定位该作品：
+ * 只在第 1 页返回这一部，后续页为空；先取一次作品信息确认它存在且可访问，
+ * 避免结果里留一张取不到详情的空卡片
+ * @param {string} keyword 搜索关键字
+ * @param {number} page 页码
+ * @returns {Promise<string[]>} 作品 ID 列表
+ */
 async function searchArtworks(keyword, page = 1) {
+  const artworkId = parseArtworkId(keyword)
+  if (artworkId) {
+    if (page > 1) return []
+    try {
+      await pixiv.getArtworkInfo(artworkId)
+      return [artworkId]
+    } catch (error) {
+      console.error(`作品 ${artworkId} 不存在或无法访问:`, error)
+      return []
+    }
+  }
   const res = await pixiv.searchByPage(keyword, page)
   return (res?.data || []).map((_) => _.id)
 }
