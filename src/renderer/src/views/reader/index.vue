@@ -123,10 +123,7 @@
 </template>
 
 <script setup lang="ts">
-import epubReader from './type/epub.vue'
 import imageReader from './type/image.vue'
-import pdfReader from './type/pdf.vue'
-import videoReader from './type/video/index.vue'
 import readerControls from './reader-controls.vue'
 import ThumbnailPanel from '@renderer/components/thumbnail-panel.vue'
 import { useFolderThumbSource } from '@renderer/composables/use-folder-thumb-source'
@@ -145,7 +142,15 @@ import {
 } from './reader-state'
 import { createVisibleClock } from './stat-visible-clock'
 import { useMessage } from 'naive-ui'
-import { reactive } from 'vue'
+import { defineAsyncComponent, reactive } from 'vue'
+
+// 视频 / PDF / EPUB 阅读器按需加载：三者拖着 pdf.js、epubjs 等大块依赖，而书架首屏
+// 静态依赖本组件——不拆开的话每次启动都要先把它们读进来。imageReader 保持静态引入：
+// 漫画是主场景，且 isImageReading 等逻辑靠组件身份（=== imageReader）判断。
+// 首次打开的加载延迟由书架挂载后的空闲预热抵掉（见 views/library/index.vue）
+const videoReader = defineAsyncComponent(() => import('./type/video/index.vue'))
+const pdfReader = defineAsyncComponent(() => import('./type/pdf.vue'))
+const epubReader = defineAsyncComponent(() => import('./type/epub.vue'))
 
 interface ReaderProps {
   folderPath?: string

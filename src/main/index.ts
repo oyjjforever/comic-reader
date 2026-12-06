@@ -349,6 +349,44 @@ function getSiteWhitelist(): string[] {
   return SITE_WHITELIST
 }
 
+/**
+ * 启动时的 @electron/llm 初始化（本地 LLM 翻译，自动安装）。
+ * 建窗之后作为后台任务跑：原先在 whenReady 里串行 await，把窗口创建整体推后 ~110ms，
+ * 而翻译要等用户打开视频才会用到。改动模块的 IPC（手动安装 / 下载 / 卸载）会先等它结束，
+ * 避免和这里并发写同一个模块目录
+ */
+let llmStartupInit: Promise<void> | null = null
+function initLlmInBackground(): Promise<void> {
+  llmStartupInit = (async () => {
+    try {
+      // 首次运行时尝试从内置 ZIP 解压安装（生产环境可能无内置 ZIP，需用户手动下载）
+      const installResult = await autoInstallLlmModule()
+      if (!installResult.success) {
+        log.warn(
+          '[Main] @electron/llm 自动安装失败:',
+          installResult.error,
+          '（用户可从设置页面手动下载）'
+        )
+      }
+
+      // 加载模块
+      if (isLlmModuleInstalled()) {
+        const loaded = await loadLlmModule((modelAlias: string) => {
+          return getTranslateModelPath(modelAlias)
+        })
+        if (loaded) {
+          log.info('[Main] @electron/llm 加载成功')
+        } else {
+          log.warn('[Main] @electron/llm 加载失败')
+        }
+      }
+    } catch (err: any) {
+      log.warn('[Main] @electron/llm 初始化失败（翻译功能不可用）:', err?.message)
+    }
+  })()
+  return llmStartupInit
+}
+
 app.whenReady().then(async () => {
   electronApp.setAppUserModelId('com.electron')
   app.on('browser-window-created', (_, window) => {
@@ -362,36 +400,11 @@ app.whenReady().then(async () => {
   registerFanqieProtocol()
   ipcMain.handle('fanqie:get-cache-dir', () => FANQIE_CACHE_DIR())
 
-  // ========== 初始化 @electron/llm（本地 LLM 翻译，自动安装） ==========
-  try {
-    // 首次运行时尝试从内置 ZIP 解压安装（生产环境可能无内置 ZIP，需用户手动下载）
-    const installResult = await autoInstallLlmModule()
-    if (!installResult.success) {
-      log.warn(
-        '[Main] @electron/llm 自动安装失败:',
-        installResult.error,
-        '（用户可从设置页面手动下载）'
-      )
-    }
-
-    // 加载模块
-    if (isLlmModuleInstalled()) {
-      const loaded = await loadLlmModule((modelAlias: string) => {
-        return getTranslateModelPath(modelAlias)
-      })
-      if (loaded) {
-        log.info('[Main] @electron/llm 加载成功')
-      } else {
-        log.warn('[Main] @electron/llm 加载失败')
-      }
-    }
-  } catch (err: any) {
-    log.warn('[Main] @electron/llm 初始化失败（翻译功能不可用）:', err?.message)
-  }
-
   // 多开窗口宫格：窗口增删/跨屏监听（须在首个窗口创建前挂上，主窗口才能被监听到）
   initWindowTiler()
   createWindow()
+  // @electron/llm 初始化：建窗之后在后台跑，不挡窗口出现（见 initLlmInBackground）
+  void initLlmInBackground()
   createTray()
   // 全局快捷键 Ctrl+Alt+G（平铺 ↔ 还原，作用于焦点屏）
   globalShortcut.register('CommandOrControl+Alt+G', () => {
@@ -920,6 +933,8 @@ app.whenReady().then(async () => {
   // IPC: 从内置 ZIP 自动安装 LLM 模块
   ipcMain.handle('llm:auto-install', async () => {
     try {
+      // 先等启动时的后台初始化结束，避免与它并发安装 / 加载
+      await llmStartupInit
       const result = await autoInstallLlmModule()
       if (result.success) {
         // 安装成功后自动加载模块
@@ -936,6 +951,8 @@ app.whenReady().then(async () => {
   // IPC: 从 GitHub Releases 远程下载并安装 LLM 模块
   ipcMain.handle('llm:download-from-remote', async () => {
     try {
+      // 先等启动时的后台初始化结束，避免与它并发安装 / 加载
+      await llmStartupInit
       const result = await downloadLlmModuleFromRemote(mainWindow)
       if (result.success) {
         // 安装成功后自动加载模块
@@ -950,7 +967,9 @@ app.whenReady().then(async () => {
   })
 
   // IPC: 卸载 LLM 模块
-  ipcMain.handle('llm:uninstall', () => {
+  ipcMain.handle('llm:uninstall', async () => {
+    // 先等启动时的后台初始化结束，避免模块正在安装 / 加载时被删
+    await llmStartupInit
     return uninstallLlmModule()
   })
 

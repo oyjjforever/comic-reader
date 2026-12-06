@@ -5,12 +5,17 @@ import fsp from 'fs/promises'
 import fs from 'fs'
 import path from 'path'
 
-// sharp: 生产环境中位于 resources/node_modules/sharp（asar 外部），开发环境直接从 node_modules 加载
-let sharp
-try {
-  sharp = require('sharp')
-} catch {
-  sharp = require(path.join(process.resourcesPath, 'node_modules', 'sharp'))
+// sharp: 生产环境中位于 resources/node_modules/sharp（asar 外部），开发环境直接从 node_modules 加载。
+// 延迟到首次解码图片时再加载：preload 顶层每多 require 一个包，页面自己的第一行脚本就晚开始一点
+let sharpModule
+function getSharp() {
+  if (sharpModule) return sharpModule
+  try {
+    sharpModule = require('sharp')
+  } catch {
+    sharpModule = require(path.join(process.resourcesPath, 'node_modules', 'sharp'))
+  }
+  return sharpModule
 }
 const IMAGE_DOMAIN = 'cdn-msp2.jmapiproxy2.cc'
 const API_DOMAIN_POOL = [
@@ -471,6 +476,7 @@ class JmClient {
 
   async decodeImage(downloadFormat, blockNum, srcImgData) {
     // 解码到原始 RGB
+    const sharp = getSharp()
     const srcSharp = sharp(srcImgData, { failOn: 'none' }).removeAlpha()
     const { data: rgbData, info } = await srcSharp.raw().toBuffer({ resolveWithObject: true }) // rgbData: Buffer, info: { width, height, channels }
 

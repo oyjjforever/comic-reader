@@ -1,5 +1,4 @@
 import fs from 'fs'
-import { Input, ALL_FORMATS, FilePathSource } from 'mediabunny'
 import File from './file'
 import treeCache from './treeCache'
 import { FolderInfo, FileInfo, SortOptions } from '@/typings/file'
@@ -415,6 +414,11 @@ async function getVideoMetadata(videoPath: string): Promise<VideoMeta> {
         if (cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs) {
             return cached.value
         }
+
+        // mediabunny 按需加载：它只在视频卡片副标题取分辨率 / 时长时用到，不该占 preload 的
+        // 启动关键路径（Node 有模块缓存，只有第一次真的加载）。用 require 而不是动态 import：
+        // preload 产物是 CJS，生产环境从 asar 里加载，走和原来顶层 require 同一条路最稳
+        const { Input, ALL_FORMATS, FilePathSource } = require('mediabunny') as typeof import('mediabunny')
 
         const input = new Input({
             formats: ALL_FORMATS,

@@ -68,7 +68,7 @@
         </n-input>
       </div>
       <div class="navbar-right">
-        <n-button size="small" type="success" @click="refresh">刷新</n-button>
+        <n-button size="small" type="success" @click="onRefreshClick">刷新</n-button>
         <!-- 随机：主按钮=全范围随机；下拉=未读/收藏内/本页内随机 -->
         <n-button-group size="small">
           <n-button
@@ -709,10 +709,6 @@ const applyKeywordChange = debounce(() => {
 }, 300)
 const refresh = async () => {
   if (!props.resourcePaths || props.resourcePaths.length === 0) return
-  // 手动刷新兼作树缓存校验兜底：触发主进程全量复扫（后台），快照与缓存随后更新
-  void window.treeCache
-    .refresh(props.namespace, props.resourcePaths.filter(Boolean))
-    .catch(() => {})
   isLoading.value = true
   // 重置网格准备状态
   isGridReady.value = false
@@ -747,6 +743,18 @@ const refresh = async () => {
       }
     }, 1000)
   }
+}
+
+// 顶栏"刷新"按钮：重载当前视图，并兼作树缓存校验兜底——触发主进程全量复扫（后台），
+// 快照与缓存随后更新。全量重扫只留给这里（挂载 / 切换视图 / 清空收藏历史走的 refresh 不再
+// 重扫）：启动约 3 秒后本就有一次后台启动校验，外部改动另有 watcher 增量同步，书库大时
+// 一次重扫要好几秒，每次进书架都无条件扫一遍纯浪费
+const onRefreshClick = () => {
+  if (!props.resourcePaths || props.resourcePaths.length === 0) return
+  void window.treeCache
+    .refresh(props.namespace, props.resourcePaths.filter(Boolean))
+    .catch(() => {})
+  return refresh()
 }
 
 // 处理清空数据
@@ -862,22 +870,12 @@ const renderTreeNode = ({ option }: { option: any }) => {
 // 懒加载处理
 const handleTreeLoad = async (node: any) => {
   try {
-    const res = await props.provideTree(node.fullPath)
-
-    // 并行检查每个子节点是否已被收藏
-    await Promise.all(
-      res.map(async (childNode) => {
-        try {
-          childNode.isBookmarked = await window.tag.isFolderTagged(
-            childNode.fullPath,
-            props.namespace
-          )
-        } catch (error) {
-          console.warn(`Failed to check bookmark status for ${childNode.fullPath}:`, error)
-          childNode.isBookmarked = false
-        }
-      })
-    )
+    // 子目录与文件夹标签并行取：展开一次只查一次库（原先每个子节点各查一次 isFolderTagged）
+    const [res, folderTags] = await Promise.all([
+      props.provideTree(node.fullPath),
+      loadFolderTags()
+    ])
+    markBookmarked(res, folderTags ? toTaggedPathSet(folderTags) : null)
 
     // 收藏节点不再在树内置顶（统一进顶部分组），仅保留书签图标状态
     assignTreeKeys(res)
@@ -1264,7 +1262,7 @@ const loadDetailsProgressively = async (
   const indexByPath = new Map<string, number>()
   for (let i = 0; i < rows.length; i++) indexByPath.set(rows[i].fullPath, i)
 
-  const batchSize = Math.min(10, folders.length) // 每批处理10个文件夹
+  const batchSize = Math.min(20, folders.length) // 每批处理20个文件夹
   for (let i = 0; i < folders.length; i += batchSize) {
     const batch = folders.slice(i, i + batchSize)
     await Promise.all(
@@ -1282,8 +1280,11 @@ const loadDetailsProgressively = async (
         }
       })
     )
-    // 每批处理后短暂暂停，避免阻塞UI
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    // 批间让出主线程（setTimeout(0)），渲染层趁这个空档把这一批卡片画出来。
+    // 原先是固定等 50ms：这段时间主线程本来就闲着，纯属拖慢首屏
+    if (i + batchSize < folders.length) {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    }
   }
 }
 
@@ -1420,48 +1421,70 @@ const onSearchTreeExpandedUpdate = (keys: Array<string | number>) => {
 const BOOKMARK_GROUP_KEY = '__bookmarked_group__'
 
 /**
- * 取收藏分组节点（不改动树）。返回 null = 没有文件夹标签；读取失败返回 undefined
- * （与"没有收藏"区分：调用方保留原有分组不动）
+ * 一次取回本模块的全部文件夹标签——树上所有收藏标记的数据源：收藏分组的成员、
+ * 目录树节点的书签图标都从这一份派生（原先树节点逐个调用 tag.isFolderTagged，
+ * 首屏 280 个节点就是 280 次查库，现在每取一批子目录只查 1 次）。
+ * 读取失败返回 undefined（与"没有收藏"区分：调用方保留原有状态不动）
  */
-const buildBookmarkGroup = async (): Promise<any | null | undefined> => {
+const loadFolderTags = async (): Promise<any[] | undefined> => {
   try {
-    const folderTags = (await window.tag.getFolderTags(undefined, props.namespace)) || []
-    const children = folderTags
-      .filter((t: any) => t.folderPath)
-      .map((t: any) => {
-        // 快照已知是显示叶（真叶子，或书架口径下子目录全是叶子的目录）→ 标叶，不渲染空箭头；
-        // 未知（快照未就绪/路径不在树内）保持可展开，展开时触发 on-load 懒加载
-        const displayLeaf = props.isTreeDisplayLeaf?.(t.folderPath)
-        return {
-          name: String(t.folderPath).split(/[\\/]/).pop() || t.folderPath,
-          fullPath: t.folderPath,
-          // 分组内节点与原树同路径，key 加前缀避免 n-tree 重复 key
-          treeKey: `bm:${t.folderPath}`,
-          // treemate 规则：无 children 且未显式 isLeaf:false 的节点算叶子（不渲染箭头）；
-          // 显式声明非叶子才会显示展开按钮并在展开时触发 on-load 懒加载
-          isLeaf: displayLeaf === true,
-          isBookmarked: true
-        }
-      })
-    if (children.length === 0) return null
-    return {
-      name: '已收藏',
-      fullPath: BOOKMARK_GROUP_KEY,
-      treeKey: BOOKMARK_GROUP_KEY,
-      isRoot: true,
-      isBookmarkGroup: true,
-      children
-    }
+    return (await window.tag.getFolderTags(undefined, props.namespace)) || []
   } catch (error) {
-    console.warn('加载收藏分组失败:', error)
+    console.warn('加载文件夹收藏失败:', error)
     return undefined
   }
 }
 
-// 收藏分组原地更新（收藏增删 / 改名 / 移动后调用）；无文件夹标签时移除分组节点
+/**
+ * 已收藏路径集合。标记口径与原先的 tag.isFolderTagged 完全一致：
+ * 同一字符串精确匹配，不做归一化（大小写 / 斜杠方向都原样比对）
+ */
+const toTaggedPathSet = (folderTags: any[]): Set<string> =>
+  new Set(folderTags.map((t: any) => t.folderPath))
+
+// 按文件夹标签集合标记一批树节点的收藏状态；标签读取失败（tagged 为 null）一律按未收藏
+const markBookmarked = (nodes: any[], tagged: Set<string> | null): void => {
+  for (const node of nodes) node.isBookmarked = tagged ? tagged.has(node.fullPath) : false
+}
+
+/**
+ * 由文件夹标签生成收藏分组节点（不改动树）。返回 null = 没有文件夹标签
+ */
+const buildBookmarkGroup = (folderTags: any[]): any | null => {
+  const children = folderTags
+    .filter((t: any) => t.folderPath)
+    .map((t: any) => {
+      // 快照已知是显示叶（真叶子，或书架口径下子目录全是叶子的目录）→ 标叶，不渲染空箭头；
+      // 未知（快照未就绪/路径不在树内）保持可展开，展开时触发 on-load 懒加载
+      const displayLeaf = props.isTreeDisplayLeaf?.(t.folderPath)
+      return {
+        name: String(t.folderPath).split(/[\\/]/).pop() || t.folderPath,
+        fullPath: t.folderPath,
+        // 分组内节点与原树同路径，key 加前缀避免 n-tree 重复 key
+        treeKey: `bm:${t.folderPath}`,
+        // treemate 规则：无 children 且未显式 isLeaf:false 的节点算叶子（不渲染箭头）；
+        // 显式声明非叶子才会显示展开按钮并在展开时触发 on-load 懒加载
+        isLeaf: displayLeaf === true,
+        isBookmarked: true
+      }
+    })
+  if (children.length === 0) return null
+  return {
+    name: '已收藏',
+    fullPath: BOOKMARK_GROUP_KEY,
+    treeKey: BOOKMARK_GROUP_KEY,
+    isRoot: true,
+    isBookmarkGroup: true,
+    children
+  }
+}
+
+// 收藏分组原地更新（收藏增删 / 改名 / 移动后调用）；无文件夹标签时移除分组节点。
+// 标签读取失败时保留原有分组不动
 const loadBookmarkGroup = async () => {
-  const group = await buildBookmarkGroup()
-  if (group === undefined) return
+  const folderTags = await loadFolderTags()
+  if (folderTags === undefined) return
+  const group = buildBookmarkGroup(folderTags)
   const index = tree.data.findIndex((n) => n.fullPath === BOOKMARK_GROUP_KEY)
   if (group) {
     if (index > -1) {
@@ -1478,57 +1501,52 @@ const loadBookmarkGroup = async () => {
 const fetchTreeData = async () => {
   if (!props.resourcePaths || props.resourcePaths.length === 0) return
   try {
-    // 资源根与收藏分组并行取，拿到后一次性赋值
-    const [rootNodes, bookmarkGroup] = await Promise.all([
+    // 资源根与文件夹标签并行取，拿到后一次性赋值
+    const [rootEntries, folderTags] = await Promise.all([
       // 并行加载各根路径，保持输入顺序
       Promise.all(
         (props.resourcePaths.filter(Boolean) as string[]).map(async (path) => {
           try {
-            const treeData = await props.provideTree(path)
-
-            // 并行检查每个顶层节点是否已被收藏
-            await Promise.all(
-              treeData.map(async (node) => {
-                try {
-                  node.isBookmarked = await window.tag.isFolderTagged(
-                    node.fullPath,
-                    props.namespace
-                  )
-                } catch (error) {
-                  console.warn(`Failed to check bookmark status for ${node.fullPath}:`, error)
-                  node.isBookmarked = false
-                }
-              })
-            )
-
-            assignTreeKeys(treeData)
-            return {
-              name: path,
-              fullPath: path,
-              treeKey: path,
-              isRoot: true,
-              // 资源根同理：无可显示子节点（如书架口径下作品直接放在根下、全被过滤）不渲染空箭头
-              isLeaf: treeData.length === 0,
-              children: treeData
-            }
+            return { path, treeData: (await props.provideTree(path)) as any[] | null }
           } catch (error: any) {
             console.warn(`Failed to load tree for path ${path}:`, error)
             // 即使某个路径加载失败，仍然添加根节点（无子节点）
-            return {
-              name: path,
-              fullPath: path,
-              treeKey: path,
-              isRoot: true,
-              children: []
-            }
+            return { path, treeData: null }
           }
         })
       ),
-      buildBookmarkGroup()
+      loadFolderTags()
     ])
+
+    const tagged = folderTags ? toTaggedPathSet(folderTags) : null
+    const rootNodes = rootEntries.map(({ path, treeData }) => {
+      if (!treeData) {
+        return {
+          name: path,
+          fullPath: path,
+          treeKey: path,
+          isRoot: true,
+          children: []
+        }
+      }
+      // 标记顶层节点的收藏状态
+      markBookmarked(treeData, tagged)
+
+      assignTreeKeys(treeData)
+      return {
+        name: path,
+        fullPath: path,
+        treeKey: path,
+        isRoot: true,
+        // 资源根同理：无可显示子节点（如书架口径下作品直接放在根下、全被过滤）不渲染空箭头
+        isLeaf: treeData.length === 0,
+        children: treeData
+      }
+    })
 
     // 收藏分组置顶（所有资源树上方），与资源根同一次赋值：树第一次渲染时分组就已就位，
     // 不会等树画出来之后才插到顶部、把整棵树顶下去一格
+    const bookmarkGroup = folderTags ? buildBookmarkGroup(folderTags) : undefined
     tree.data = bookmarkGroup ? [bookmarkGroup, ...rootNodes] : rootNodes
   } catch (error: any) {
     message.error(`获取文件夹失败: ${error.message}`)

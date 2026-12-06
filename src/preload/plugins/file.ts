@@ -134,6 +134,29 @@ async function getFileInfo(filepath: string): Promise<FileInfo> {
     )
   }
 }
+/**
+ * 有界并发地处理一批条目，结果保持输入顺序；处理失败的条目跳过（调用方不关心失败原因）
+ */
+const DIR_SCAN_CONCURRENCY = 64
+async function mapOrderedSkipFailed<T, R>(
+  items: T[],
+  worker: (item: T) => Promise<R>
+): Promise<R[]> {
+  const results: Array<R | undefined> = new Array(items.length)
+  let next = 0
+  const run = async () => {
+    while (next < items.length) {
+      const index = next++
+      try {
+        results[index] = await worker(items[index])
+      } catch {
+        /* 单个条目失败（无权限 / 已被删除等）跳过 */
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(DIR_SCAN_CONCURRENCY, items.length) }, run))
+  return results.filter((result) => result !== undefined)
+}
 async function getDirectFoldersFromPath(dirPath: string): Promise<FolderInfo[]> {
   // 检查路径是否存在
   if (!pathExists(dirPath)) {
@@ -148,26 +171,20 @@ async function getDirectFoldersFromPath(dirPath: string): Promise<FolderInfo[]> 
 
   // 使用 fast-glob 获取直接子目录
   const entries = await fg(["*/"], { cwd: dirPath, onlyDirectories: true, absolute: true, stats: true }) as any
-  const foldersInfo: FolderInfo[] = []
-
-  for (const entry of entries) {
-    try {
-      const childPath = typeof entry === 'string' ? entry : entry.path
-      const name = path.basename(childPath)
-      const subChildren = await fsp.readdir(childPath, { withFileTypes: true })
-      const hasSubfolders = subChildren.some((_) => _.isDirectory())
-      const folderInfo: FolderInfo = {
-        name,
-        fullPath: childPath,
-        isLeaf: !hasSubfolders,
-      }
-      foldersInfo.push(folderInfo)
-    } catch (_) {
-      continue
+  // 判断每个子目录是否叶子（有没有下级文件夹）要各 readdir 一次：首屏几百个子目录串行读要近 300ms，
+  // 改为有界并发（主要受磁盘限制）；顺序与失败跳过的行为不变
+  return mapOrderedSkipFailed<any, FolderInfo>(entries, async (entry) => {
+    const childPath = typeof entry === 'string' ? entry : entry.path
+    const name = path.basename(childPath)
+    const subChildren = await fsp.readdir(childPath, { withFileTypes: true })
+    const hasSubfolders = subChildren.some((_) => _.isDirectory())
+    const folderInfo: FolderInfo = {
+      name,
+      fullPath: childPath,
+      isLeaf: !hasSubfolders,
     }
-  }
-
-  return foldersInfo
+    return folderInfo
+  })
 }
 /**
  * 根据指定格式获取文件夹信息
@@ -252,11 +269,13 @@ async function getFilesFromPath(dirPath: string, includeSubfolders: boolean = fa
     const filesInfo: FileInfo[] = []
 
     const processDirectory = async (currentPath: string) => {
-      // 使用 fast-glob 获取当前目录下的文件和子目录名
-      const filePaths = await fg(["*"], { cwd: currentPath, absolute: true })
+      // stats: true 让 fast-glob 直接带回每一项的 stat：原先拿到路径后还要对每个文件再串行
+      // stat 一次（一次等于一遍磁盘往返）。输出字段不变
+      const entries = await fg(["*"], { cwd: currentPath, absolute: true, stats: true }) as any
 
-      for (const itemPath of filePaths) {
-        const itemStat = await fsp.stat(itemPath)
+      for (const entry of entries) {
+        const itemPath = typeof entry === 'string' ? entry : entry.path
+        const itemStat = typeof entry === 'string' ? await fsp.stat(itemPath) : entry.stats
         const item = path.basename(itemPath)
 
         if (itemStat.isFile()) {

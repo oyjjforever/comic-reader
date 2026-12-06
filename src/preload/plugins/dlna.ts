@@ -2,42 +2,46 @@
  * 在 Preload 中直接集成 DLNA 发现与投屏，避免走主进程 IPC。
  * 并提供 serveAndPlay：为本地文件启动 HTTP 服务（支持 Range），用于跨设备投屏。
  */
-// eslint-disable-next-line @typescript-eslint/no-var-requires
-const DLNACasts = require('dlnacasts')
-const http = require('http')
-const fs = require('fs')
-const os = require('os')
-const path = require('path')
-const mime = require('mime-types')
+import http from 'http'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+import mime from 'mime-types'
 
 class DLNAManager {
   public dlnacasts: any
 
   constructor() {
     this.dlnacasts = null
-    this.init()
+  }
+
+  /**
+   * 按需创建 dlnacasts 客户端。它的依赖树（upnp / ssdp / xml2js…）加载要几十毫秒，
+   * 放在 preload 顶层会拖慢启动，而投屏只有打开视频才会用到。
+   * 创建时它会自己发一次 SSDP 搜索（dlnacasts 构造末尾调用 update）
+   */
+  private ensureClient(): any {
+    if (!this.dlnacasts) {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const DLNACasts = require('dlnacasts')
+      this.dlnacasts = DLNACasts()
+    }
+    return this.dlnacasts
   }
 
   getDevices() {
     // 返回浅拷贝，避免外部直接修改内部数组
-    return [...this.dlnacasts.players]
-  }
-
-  init() {
-    this.dlnacasts = DLNACasts()
-
-    // 主动触发一次扫描
-    this.dlnacasts.update()
+    return [...this.ensureClient().players]
   }
 
   // 根据名称获取设备对象
   getDeviceByName(name: string) {
-    return this.dlnacasts.players.find((device) => device.name === name)
+    return this.ensureClient().players.find((device) => device.name === name)
   }
 
   // 开始搜索设备
   startSearch() {
-    this.dlnacasts.update()
+    this.ensureClient().update()
   }
 
   /**
@@ -60,6 +64,39 @@ class DLNAManager {
 
 // 单例
 const manager = new DLNAManager()
+
+// 空闲预热：页面加载完几秒后、主线程空闲时把客户端建起来，让设备发现在后台先跑起来。
+// dlnacasts 只在搜索之后收应答——不预热的话第一次打开投屏列表一定是空的（搜索刚发出去），
+// 要再点一次"重新搜索"才看得到设备。原先客户端在 preload 顶层就建好，这里保住同样的使用体验，
+// 只是把加载挪出启动关键路径
+const WARMUP_DELAY_MS = 3000
+const WARMUP_IDLE_TIMEOUT_MS = 5000
+function scheduleWarmup(): void {
+  if (typeof window === 'undefined' || typeof window.setTimeout !== 'function') return
+  const warmup = () => {
+    // 预热失败（包缺失等）不抛到启动流程里：真正的错误在用户打开投屏时会原样抛给调用方
+    try {
+      manager.startSearch()
+    } catch {
+      /* 忽略 */
+    }
+  }
+  const whenIdle = () => {
+    try {
+      window.requestIdleCallback(warmup, { timeout: WARMUP_IDLE_TIMEOUT_MS })
+    } catch {
+      warmup()
+    }
+  }
+  if (document.readyState === 'complete') {
+    window.setTimeout(whenIdle, WARMUP_DELAY_MS)
+    return
+  }
+  window.addEventListener('load', () => window.setTimeout(whenIdle, WARMUP_DELAY_MS), {
+    once: true
+  })
+}
+scheduleWarmup()
 
 function getLANAddress(): string | null {
   const nets = os.networkInterfaces() || {}

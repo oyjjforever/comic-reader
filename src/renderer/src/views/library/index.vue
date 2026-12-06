@@ -131,6 +131,28 @@ watch(
   },
   { immediate: true }
 )
+
+// 预热阅读器的按需加载 chunk（视频 / PDF / EPUB，见 views/reader/index.vue）：书架挂载几秒后、
+// 主线程空闲时读进来，首次打开这三类作品不吃加载延迟。让出前 3 秒是因为那正是首屏
+// 数据与封面最忙的时候，读取 + 执行这几个 chunk 要占一段主线程
+const READER_PREFETCH_DELAY_MS = 3000
+const READER_PREFETCH_IDLE_TIMEOUT_MS = 5000
+let readerPrefetchTimer: number | undefined
+onMounted(() => {
+  readerPrefetchTimer = window.setTimeout(
+    () =>
+      window.requestIdleCallback(
+        () => {
+          void import('@renderer/views/reader/type/video/index.vue').catch(() => {})
+          void import('@renderer/views/reader/type/pdf.vue').catch(() => {})
+          void import('@renderer/views/reader/type/epub.vue').catch(() => {})
+        },
+        { timeout: READER_PREFETCH_IDLE_TIMEOUT_MS }
+      ),
+    READER_PREFETCH_DELAY_MS
+  )
+})
+onBeforeUnmount(() => window.clearTimeout(readerPrefetchTimer))
 const provideVideoList = async (folderPath: string) => {
   return await window.media.getFiles(folderPath, undefined, undefined, 'video')
 }
