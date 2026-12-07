@@ -1204,9 +1204,11 @@ const loadDetailsProgressively = async (
           const details = await getDetail(folder.fullPath)
           const index = indexByPath.get(folder.fullPath)
           if (index !== undefined) {
-            // 使用 Object.assign 原地更新对象，保留 rows 与 filterRows 之间的共享引用，
-            // 否则展开运算符会创建新对象，导致 filterRows 仍引用旧的 loading 状态
-            Object.assign(rows[index], details)
+            // 原地更新对象，保留 rows 与 filterRows 之间的共享引用（展开运算符会创建新对象，
+            // 导致 filterRows 仍引用旧的 loading 状态）。更新必须落在响应式代理上：直接改
+            // 原始对象不触发刷新——收藏视图「已评分」传进来的是还没挂上网格的原始数组，
+            // 卡片会一直停在"加载中"，直到滚动强迫网格重绘才读到补全后的详情
+            Object.assign(reactive(rows[index]), details)
           }
         } catch (error) {
           console.warn(`Failed to load details for ${folder.fullPath}:`, error)
