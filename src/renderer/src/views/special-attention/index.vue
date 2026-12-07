@@ -130,7 +130,7 @@
 </template>
 <script lang="ts" setup name="specialAttention">
 import AuthorCard from './author-card.vue'
-import { NButton, NInput, NSelect, useMessage, NIcon, NTooltip } from 'naive-ui'
+import { NButton, NInput, NSelect, useMessage, useDialog, NIcon, NTooltip } from 'naive-ui'
 import ResponsiveVirtualGrid from '@renderer/components/responsive-virtual-grid.vue'
 import TagDialog from '@renderer/components/tag-dialog.vue'
 import {
@@ -144,6 +144,7 @@ import siteUtils from '@renderer/plugins/site-utils/index.js'
 import { ref, computed, onMounted, onUnmounted, reactive, watch } from 'vue'
 import { debounce } from 'lodash'
 const message = useMessage()
+const dialog = useDialog()
 
 // 使用新作品检测store
 const newArtworkDetector = useNewArtworkDetectorStore()
@@ -167,7 +168,8 @@ const sortOptions = [
   { label: '按作品数量排序', value: 'worksCount' }
 ]
 
-const items = ref([])
+// ref([]) 会把元素推成 never，按字段取值全报 TS2339
+const items = ref<any[]>([])
 const searchQuery = ref('')
 const sourceFilter = ref(null)
 const showOnlyNew = ref(false)
@@ -235,10 +237,21 @@ async function refresh() {
 
   items.value = list
 }
-async function onRemove(id: number) {
-  await window.specialAttention.remove(id)
-  message.success('取消关注成功')
-  await refresh()
+// 取消关注（带二次确认）：按钮和"追更下载""设置标签"挨着，点错就丢一个关注。
+// 否定按钮不写"取消"——和"取消关注"并排时分不清是哪个意思
+function onRemove(id: number) {
+  const author = items.value.find((u) => u.id === id)
+  dialog.warning({
+    title: '取消关注',
+    content: `确定要取消关注「${author?.authorName || author?.authorId || '该作者'}」吗？`,
+    positiveText: '取消关注',
+    negativeText: '不取消',
+    onPositiveClick: async () => {
+      await window.specialAttention.remove(id)
+      message.success('取消关注成功')
+      await refresh()
+    }
+  })
 }
 
 // 拖动事件处理
