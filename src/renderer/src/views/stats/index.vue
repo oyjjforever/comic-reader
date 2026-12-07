@@ -165,23 +165,43 @@
           <div class="library-col">
             <h3 class="library-title">评分分布</h3>
             <div v-if="lib.ratingCount === 0" class="empty-hint">还没有评过分的作品</div>
-            <div v-else class="bar-chart mini-chart">
-              <div
-                v-for="r in ratingHist"
-                :key="r.star"
-                class="bar-col"
-                :title="`${r.star} 星 · ${r.count} 部`"
-              >
+            <template v-else>
+              <div class="bar-chart mini-chart">
                 <div
-                  class="bar alt"
-                  :class="{ faint: r.count === 0 }"
-                  :style="{ height: barHeight(r.count, ratingMax) }"
+                  v-for="r in ratingHist"
+                  :key="r.star"
+                  class="bar-col"
+                  :title="ratingTooltip(r)"
                 >
-                  <span v-if="r.count > 0" class="bar-value">{{ r.count }}</span>
+                  <div
+                    class="bar stacked"
+                    :class="{ faint: r.count === 0 }"
+                    :style="{ height: barHeight(r.count, ratingMax) }"
+                  >
+                    <span v-if="r.count > 0" class="bar-value">{{ r.count }}</span>
+                    <div class="bar-stack">
+                      <span
+                        v-for="p in r.modules"
+                        :key="p.module"
+                        class="bar-seg"
+                        :style="{
+                          height: `${(p.count / r.count) * 100}%`,
+                          background: histModuleColor(p.module)
+                        }"
+                      ></span>
+                    </div>
+                  </div>
+                  <span class="bar-label">{{ r.star }}</span>
                 </div>
-                <span class="bar-label">{{ r.star }}</span>
               </div>
-            </div>
+              <div v-if="ratingModules.length" class="chart-legend">
+                <span v-for="p in ratingModules" :key="p.module" class="chart-legend-item">
+                  <i class="chart-dot" :style="{ background: histModuleColor(p.module) }"></i>
+                  <span class="chart-legend-name">{{ moduleName(p.module) }}</span>
+                  <span class="chart-legend-count">{{ p.count }}</span>
+                </span>
+              </div>
+            </template>
           </div>
           <div class="library-col">
             <h3 class="library-title">近 12 个月下载完成</h3>
@@ -216,16 +236,16 @@
                   <span v-else class="bar-label ghost">&nbsp;</span>
                 </div>
               </div>
-              <div v-if="downloadSites.length" class="site-legend">
+              <div v-if="downloadSites.length" class="chart-legend">
                 <span
                   v-for="s in downloadSites"
                   :key="s.site"
-                  class="site-legend-item"
+                  class="chart-legend-item"
                   :title="siteLabel(s.site)"
                 >
-                  <i class="site-dot" :style="{ background: siteColor(s.site) }"></i>
-                  <span class="site-name">{{ siteLabel(s.site) }}</span>
-                  <span class="site-count">{{ s.count }}</span>
+                  <i class="chart-dot" :style="{ background: siteColor(s.site) }"></i>
+                  <span class="chart-legend-name">{{ siteLabel(s.site) }}</span>
+                  <span class="chart-legend-count">{{ s.count }}</span>
                 </span>
               </div>
             </template>
@@ -281,7 +301,12 @@ const lib = ref({
   ratingCount: 0,
   downloadCount: 0
 })
-const ratingHist = ref<Array<{ star: string; count: number }>>([])
+type ModuleCount = { module: string; count: number }
+/** 评分直方图的一根柱：modules 为该星级各模块的部数（只含非零项，顺序同图例：评分多的模块在下） */
+type RatingBucket = { star: string; count: number; modules: ModuleCount[] }
+const ratingHist = ref<RatingBucket[]>([])
+/** 各模块评分合计（图例），已按数量降序 */
+const ratingModules = ref<ModuleCount[]>([])
 type SiteCount = { site: string; count: number }
 /** sites 为该月各站点的下载完成数，已按数量降序（柱子里数量多的分段在下） */
 const monthlyDownloads = ref<Array<{ month: string; count: number; sites: SiteCount[] }>>([])
@@ -504,6 +529,30 @@ function downloadTooltip(m: { month: string; count: number; sites: SiteCount[] }
   return `${m.month} · ${m.count} 部${lines.length ? `\n${lines.join('\n')}` : ''}`
 }
 
+/** 评分柱悬停明细：星级合计 + 各模块 */
+function ratingTooltip(r: RatingBucket): string {
+  const lines = r.modules.map((p) => `${moduleName(p.module)} ${p.count}`)
+  return `${r.star} 星 · ${r.count} 部${lines.length ? `\n${lines.join('\n')}` : ''}`
+}
+/** 评分分布的模块配色（loadAll 里按图例顺序一次性分好） */
+const ratingColors = ref<Map<string, string>>(new Map())
+function histModuleColor(module: string): string {
+  return ratingColors.value.get(module) || PALETTE[0]
+}
+/** 有阅读记录的模块沿用类型占比 / 排行榜的那套颜色（moduleColor）；没有阅读记录、不在 modules 里的
+ *  模块依次取本页还没占用的调色板色——不能各算各的，否则两个都没阅读记录时会分到同一种颜色 */
+function assignRatingColors(list: ModuleCount[]): Map<string, string> {
+  const colors = new Map<string, string>()
+  const used = new Set(modules.value.map((x) => moduleColor(x.module, 'dot')))
+  for (const { module } of list) {
+    const inStats = modules.value.some((x) => x.module === module)
+    const color = inStats ? moduleColor(module, 'dot') : PALETTE.find((c) => !used.has(c)) || PALETTE[0]
+    colors.set(module, color)
+    used.add(color)
+  }
+  return colors
+}
+
 // ===== P0 库概览派生 =====
 const ratingMax = computed(() => Math.max(1, ...ratingHist.value.map((r) => r.count)))
 const downloadMax = computed(() => Math.max(1, ...monthlyDownloads.value.map((m) => m.count)))
@@ -531,18 +580,43 @@ async function loadAll() {
     modules.value = m
 
     // ---- P0 聚合（数据量小，直接前端算） ----
-    // 评分直方图（0.5 星步长）
-    const ratingCounts = new Map<number, number>()
-    for (const map of [ratingBook, ratingVideo]) {
+    // 评分直方图（0.5 星步长），柱子按模块（漫画 / 视频）堆叠。两个模块各查一张评分映射
+    const ratingSources: Array<[string, Record<string, number>]> = [
+      ['book', ratingBook],
+      ['video', ratingVideo]
+    ]
+    const ratingByModule = new Map<string, Map<number, number>>() // 模块 → 星级 → 部数
+    for (const [module, map] of ratingSources) {
+      const byStar = new Map<number, number>()
       for (const v of Object.values(map || {})) {
         const key = Math.round(v * 2) / 2
-        ratingCounts.set(key, (ratingCounts.get(key) || 0) + 1)
+        byStar.set(key, (byStar.get(key) || 0) + 1)
       }
+      ratingByModule.set(module, byStar)
     }
-    const stars: Array<{ star: string; count: number }> = []
-    for (let s = 0.5; s <= 5; s += 0.5) stars.push({ star: String(s), count: ratingCounts.get(s) || 0 })
+    const ratingTotals = ratingSources
+      .map(([module]) => ({
+        module,
+        count: [...(ratingByModule.get(module)?.values() || [])].reduce((a, b) => a + b, 0)
+      }))
+      .filter((p) => p.count > 0)
+      .sort((a, b) => b.count - a.count)
+    ratingModules.value = ratingTotals
+    ratingColors.value = assignRatingColors(ratingTotals)
+    // 每根柱的分段沿用图例顺序（按合计排），不按单根柱子各自排——两个模块来回换位看着晃
+    const stars: RatingBucket[] = []
+    for (let s = 0.5; s <= 5; s += 0.5) {
+      const parts = ratingTotals
+        .map(({ module }) => ({ module, count: ratingByModule.get(module)?.get(s) || 0 }))
+        .filter((p) => p.count > 0)
+      stars.push({
+        star: String(s),
+        count: parts.reduce((sum, p) => sum + p.count, 0),
+        modules: parts
+      })
+    }
     ratingHist.value = stars
-    lib.value.ratingCount = [...ratingCounts.values()].reduce((a, b) => a + b, 0)
+    lib.value.ratingCount = stars.reduce((sum, x) => sum + x.count, 0)
 
     // 近 12 个月下载完成（按本地月份连续填充，柱子按站点堆叠）。读的是不裁剪的按月累计表：
     // download_history 是"最近下载"列表的数据源，有条数上限，直接拿它统计总数恒等于上限
@@ -844,12 +918,7 @@ onActivated(loadAll)
     background: rgba(var(--ui-overlay-rgb), 0.12);
     box-shadow: none;
   }
-  &.alt {
-    // P0 图表用紫调与阅读类图表区分
-    background: linear-gradient(180deg, #a78bfa, #8b5cf6);
-    box-shadow: 0 0 10px rgba(139, 92, 246, 0.2);
-  }
-  // 按站点堆叠的柱子：外层只管高度和数值标签，颜色由里面的分段决定
+  // 按站点 / 模块堆叠的柱子：外层只管高度和数值标签，颜色由里面的分段决定
   &.stacked {
     background: none;
     box-shadow: none;
@@ -904,8 +973,8 @@ onActivated(loadAll)
   }
 }
 
-// ===== 下载站点图例（月下载柱下方）=====
-.site-legend {
+// ===== 堆叠柱图例（月下载按站点 / 评分分布按模块，柱下方）=====
+.chart-legend {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 12px;
@@ -913,24 +982,24 @@ onActivated(loadAll)
   font-size: 11px;
   color: var(--ui-text-2);
 }
-.site-legend-item {
+.chart-legend-item {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   min-width: 0;
 }
-.site-dot {
+.chart-dot {
   width: 8px;
   height: 8px;
   border-radius: 2px;
   flex-shrink: 0;
 }
-.site-name {
+.chart-legend-name {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.site-count {
+.chart-legend-count {
   color: var(--ui-text);
   font-variant-numeric: tabular-nums;
 }
