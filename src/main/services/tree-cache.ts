@@ -83,7 +83,7 @@ interface TreeNode {
     isLeaf: boolean
     mtimeMs: number
     fileCount: number
-    /** 目录自身直接包含的图片 / 视频文件数（作品计数用，不含子目录里的） */
+    /** 目录自身直接包含的图片 / 视频文件数（不含子目录里的）：变化检测用；视频文件数还用于作品计数 */
     imageCount: number
     videoCount: number
     coverPath: string | null
@@ -707,32 +707,26 @@ export function get(namespace: string): TreeSnapshotData | null {
     return tree ? snapshotOf(tree) : null
 }
 
-/** 作品计数（纯内存遍历，口径见 countWorks） */
+/** 作品库计数（纯内存遍历，口径见 countWorks） */
 export interface WorkCounts {
-    /** 含图片的叶子文件夹（每个算 1 部） */
-    imageWorks: number
-    /** 只含视频的叶子文件夹（每个算 1 部；书架上的光盘盒） */
-    videoWorks: number
-    /** 图片 / 视频文件总数（全部目录求和，每个文件只属于一个目录） */
-    imageFiles: number
+    /** 叶子文件夹数（没有子目录的文件夹，每个算 1 部；空文件夹也算） */
+    leafFolders: number
+    /** 视频文件数（全部目录求和，每个文件只属于一个目录；每个算 1 部） */
     videoFiles: number
 }
 
 /**
- * 数作品。文件夹作品 = 叶子目录（图片 / 视频文件直接放在里面的那一层），每个算一部：
- * 分章存放的作品，每一章的文件夹各算一部，不按作品名合并（用户定的口径）。非叶子目录
- * 是分类 / 作品名，不论子目录结构如何都不计。有图片算图片作品，只有视频算视频作品，
- * 都没有的不计（空目录、只有压缩包等）。文件数是全部目录求和：
- * 文件模块（视频库）的作品是单个视频文件。
+ * 数一个模块的叶子文件夹和视频文件，不判断算不算作品，口径由调用方按模块定（用户定的）：
+ * 漫画库按叶子文件夹数（漫画资源路径下的叶文件夹每个算一部），视频库按视频文件数
+ * （电影资源路径下的视频文件每个算一部）。叶子目录 = 没有子目录的文件夹：分章存放的作品，
+ * 每一章的文件夹各算一个，不按作品名合并；非叶子目录是分类 / 作品名，不计
  */
 function countWorks(tree: NamespaceTree): WorkCounts {
-    const counts: WorkCounts = { imageWorks: 0, videoWorks: 0, imageFiles: 0, videoFiles: 0 }
+    const counts: WorkCounts = { leafFolders: 0, videoFiles: 0 }
     for (const node of tree.nodes.values()) {
-        counts.imageFiles += node.imageCount
         counts.videoFiles += node.videoCount
         if (node.childPaths.length > 0) continue
-        if (node.imageCount > 0) counts.imageWorks++
-        else if (node.videoCount > 0) counts.videoWorks++
+        counts.leafFolders++
     }
     return counts
 }

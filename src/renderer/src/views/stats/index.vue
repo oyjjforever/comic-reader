@@ -345,11 +345,11 @@ function fmtTotal(n: number): string {
 }
 
 // ===== 作品库总数 =====
-// 数据源是主进程的目录树缓存（内存遍历，毫秒级，不读盘）。
-// 漫画 = 漫画库里含图片的叶子文件夹，每个算一部（分章存放的每章各算一部，不按作品名合并）；
-// 电影 = 视频库里的视频文件 + 漫画库里只含视频的叶子文件夹（书架上的光盘盒，各算一部）
+// 数据源是主进程的目录树缓存（内存遍历，毫秒级，不读盘）。口径（用户定的）：
+// 漫画 = 漫画资源路径下的叶文件夹，每个算一部（分章存放的每章各算一部，不按作品名合并）；
+// 电影 = 电影资源路径下的视频文件，每个算一部
 const settingStore = useSettingStore()
-type WorkCounts = { imageWorks: number; videoWorks: number; imageFiles: number; videoFiles: number }
+type WorkCounts = { leafFolders: number; videoFiles: number }
 /** 各模块的作品计数；模块没配置资源路径，或还没取到时为 undefined */
 const workCounts = ref<Record<string, WorkCounts | undefined>>({})
 
@@ -381,10 +381,8 @@ const totalsReady = computed(
     (!bookPaths.value.length || !!workCounts.value.book) &&
     (!videoPaths.value.length || !!workCounts.value.video)
 )
-const mangaTotal = computed(() => workCounts.value.book?.imageWorks ?? 0)
-const movieTotal = computed(
-  () => (workCounts.value.video?.videoFiles ?? 0) + (workCounts.value.book?.videoWorks ?? 0)
-)
+const mangaTotal = computed(() => workCounts.value.book?.leafFolders ?? 0)
+const movieTotal = computed(() => workCounts.value.video?.videoFiles ?? 0)
 
 // ===== 卡片 =====
 const cards = computed(() => {
@@ -416,16 +414,16 @@ const cards = computed(() => {
           {
             label: '漫画总数',
             value: totalsReady.value ? fmtTotal(mangaTotal.value) : '—',
-            note: '每个文件夹算一部'
+            note: '每个叶文件夹算一部'
           }
         ]
       : []),
-    ...(bookPaths.value.length || videoPaths.value.length
+    ...(videoPaths.value.length
       ? [
           {
             label: '电影总数',
             value: totalsReady.value ? fmtTotal(movieTotal.value) : '—',
-            note: '全视频文件夹算一部'
+            note: '每个视频文件算一部'
           }
         ]
       : [])

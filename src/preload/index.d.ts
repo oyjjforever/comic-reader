@@ -276,16 +276,14 @@ declare global {
         nodes: Array<{ p: string; n: string; l: number; m: number; f: number; i: number; v: number; c: string | null; ct: string }>
       } | null>
       /**
-       * 作品计数。imageWorks / videoWorks 为含图片 / 只含视频的叶子文件夹数（每个算 1 部，
-       * 分章存放的每章各算一部）；imageFiles / videoFiles 为文件总数
+       * 作品库计数。leafFolders 为叶子文件夹数（没有子目录的文件夹，分章存放的每章各算一个），
+       * videoFiles 为视频文件数；算不算作品由调用方按模块定（漫画按叶文件夹、电影按视频文件）
        */
       workCounts: (
         namespace: string,
         roots: string[]
       ) => Promise<{
-        imageWorks: number
-        videoWorks: number
-        imageFiles: number
+        leafFolders: number
         videoFiles: number
       } | null>
       rescanDir: (
