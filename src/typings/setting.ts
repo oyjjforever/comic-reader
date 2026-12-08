@@ -27,6 +27,7 @@ export type setting = {
     downloadPathHuangguo?: string
     downloadPath4khd?: string
     downloadPathPornhub?: string
+    downloadPathKanav?: string
     // 是否启用更新检测
     enableAuthorUpdateCheck?: boolean
     // 启动时检测应用更新

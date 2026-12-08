@@ -300,6 +300,7 @@ import missavImg from '@renderer/assets/missav.png'
 // 番茄短剧站点图标
 import fanqieImg from '@renderer/assets/fanqie.png'
 import pornhubImg from '@renderer/assets/pornhub.ico'
+import kanavImg from '@renderer/assets/kanav.ico'
 import DownloadQueuePanel from '@renderer/components/download-queue-panel.vue'
 import AboutDialog from '@renderer/components/about-dialog.vue'
 import { queue } from '@renderer/plugins/store/downloadQueue'
@@ -430,7 +431,8 @@ const sitesConfig = computed(() =>
     { image: weiboImg, site: 'weibo', label: '微博' },
     { image: picamanImg, site: 'picaman', label: 'Picaman' },
     { image: huangguoImg, site: 'huangguo', label: '黄果剧场' },
-    { image: pornhubImg, site: 'pornhub', label: 'Pornhub' }
+    { image: pornhubImg, site: 'pornhub', label: 'Pornhub' },
+    { image: kanavImg, site: 'kanav', label: 'KanAV' }
   ].filter((site) => !hiddenSites.value.includes(site.site) && isSiteAllowed(site.site))
 )
 

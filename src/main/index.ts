@@ -1402,6 +1402,47 @@ ipcMain.handle('site:getCookies', async (_e, payload) => {
   }
 })
 
+// ========== 站点 webview 管制：渲染层按站点配置登记（见 plugins/site-utils 的 siteView） ==========
+// 弹新窗口一律拒绝；地址在站点域名内时改为当前 webview 就地跳转（站内 target=_blank 链接靠这个才点得动）；
+// 离开站点域名的导航（页面脚本改地址、站外框架改顶层地址、服务端重定向）一律拦截
+const guestNavGuards = new WeakMap<object, Array<() => void>>()
+ipcMain.handle('site:restrict-guest', (e, guestId: number, allowedHosts: string[]) => {
+  const { webContents } = require('electron')
+  const guest = webContents.fromId(guestId)
+  // 只允许宿主窗口管制自己页面里的 webview
+  if (!guest || guest.getType() !== 'webview' || guest.hostWebContents !== e.sender) return false
+
+  const hosts = Array.isArray(allowedHosts) ? allowedHosts.filter((h) => typeof h === 'string') : []
+  const isAllowed = (url: string): boolean => {
+    try {
+      const { protocol, hostname } = new URL(url)
+      if (protocol !== 'https:' && protocol !== 'http:') return false
+      return hosts.some((h) => hostname === h || hostname.endsWith(`.${h}`))
+    } catch {
+      return false
+    }
+  }
+
+  guest.setWindowOpenHandler(({ url }) => {
+    if (isAllowed(url)) guest.loadURL(url)
+    return { action: 'deny' }
+  })
+  // 重复登记时先撤掉旧监听，避免叠加
+  guestNavGuards.get(guest)?.forEach((off) => off())
+  const blockIfDisallowed = (event: { preventDefault: () => void }, url: string): void => {
+    if (!isAllowed(url)) event.preventDefault()
+  }
+  const onWillNavigate = (event, url): void => blockIfDisallowed(event, url)
+  const onWillRedirect = (event, url): void => blockIfDisallowed(event, url)
+  guest.on('will-navigate', onWillNavigate)
+  guest.on('will-redirect', onWillRedirect)
+  guestNavGuards.set(guest, [
+    () => guest.removeListener('will-navigate', onWillNavigate),
+    () => guest.removeListener('will-redirect', onWillRedirect)
+  ])
+  return true
+})
+
 // ===== missav 在线播放：为媒体 CDN 注入 Referer/Origin 与 CORS 响应头 =====
 // 渲染进程主窗口使用 default session，hls.js 的 XHR 会经过此处拦截
 let streamMediaHosts: Set<string> = new Set()

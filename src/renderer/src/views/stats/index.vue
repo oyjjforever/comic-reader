@@ -539,6 +539,7 @@ const SITE_LABELS: Record<string, string> = {
   picaman: 'Picaman',
   huangguo: '黄果剧场',
   pornhub: 'Pornhub',
+  kanav: 'KanAV',
   '4khd': '4KHD',
   missav: 'MISSAV',
   yfantasy: 'yfantasy',

@@ -30,6 +30,7 @@ import missav from './plugins/missav'
 import huangguo from './plugins/downloader/huangguo'
 import fanqie from './plugins/fanqie'
 import pornhub from './plugins/downloader/pornhub'
+import kanav from './plugins/downloader/kanav'
 import rating from './plugins/rating'
 import pathMigration from './plugins/path-migration'
 
@@ -128,6 +129,7 @@ if (process.contextIsolated) {
     contextBridge.exposeInMainWorld('huangguo', huangguo)
     contextBridge.exposeInMainWorld('fanqie', fanqie)
     contextBridge.exposeInMainWorld('pornhub', pornhub)
+    contextBridge.exposeInMainWorld('kanav', kanav)
     contextBridge.exposeInMainWorld('rating', rating)
     contextBridge.exposeInMainWorld('pathMigration', pathMigration)
   } catch (error) {

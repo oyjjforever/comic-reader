@@ -251,6 +251,7 @@ import picamanImg from '@renderer/assets/picaman.ico'
 import huangguoImg from '@renderer/assets/huangguo.png'
 import yfantasyImg from '@renderer/assets/yfantasy.png'
 import pornhubImg from '@renderer/assets/pornhub.ico'
+import kanavImg from '@renderer/assets/kanav.ico'
 import fourkhdImg from '@renderer/assets/4khd.png'
 import { FolderArrowRight24Regular } from '@vicons/fluent'
 import { formatFileSize } from '@renderer/utils/format'
@@ -264,7 +265,8 @@ const SITE_ICONS: Record<string, string> = {
   huangguo: huangguoImg,
   yfantasy: yfantasyImg,
   '4khd': fourkhdImg,
-  pornhub: pornhubImg
+  pornhub: pornhubImg,
+  kanav: kanavImg
 }
 function siteIcon(site: string): string | undefined {
   // 本地移动等非站点任务无图标，模板回退为通用移动图标

@@ -5,6 +5,7 @@ import WeiboUtil from './weibo.js'
 import JmttUtil from './jmtt.js'
 import PicamanUtil from './picaman.js'
 import PornhubUtil from './pornhub.js'
+import KanavUtil from './kanav.js'
 import YfantasyUtil from './yfantasy.js'
 import FourkhdUtil from './4khd.js'
 import HuangguoUtil from './huangguo.js'
@@ -15,6 +16,7 @@ import twitterImg from '@renderer/assets/twitter.jpg'
 import weiboImg from '@renderer/assets/weibo.ico'
 import picamanImg from '@renderer/assets/picaman.ico'
 import pornhubImg from '@renderer/assets/pornhub.ico'
+import kanavImg from '@renderer/assets/kanav.ico'
 // yfantasy 图标待用户提供，暂用应用图标占位
 import yfantasyImg from '@renderer/assets/icon.png'
 // 4khd 站点图标
@@ -56,6 +58,11 @@ const sites = {
     util: PornhubUtil,
     icon: pornhubImg,
     downloadPathSetting: 'downloadPathPornhub'
+  },
+  kanav: {
+    util: KanavUtil,
+    icon: kanavImg,
+    downloadPathSetting: 'downloadPathKanav'
   },
   yfantasy: {
     util: YfantasyUtil,

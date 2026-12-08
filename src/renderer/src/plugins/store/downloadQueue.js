@@ -1,6 +1,6 @@
 import { reactive, ref, nextTick } from 'vue'
 
-const { jmtt, pixiv, twitter, weibo, picaman, yfantasy, fourkhd, huangguo, pornhub, file } = window
+const { jmtt, pixiv, twitter, weibo, picaman, yfantasy, fourkhd, huangguo, pornhub, kanav, file } = window
 function uid() {
   return Math.random().toString(36).slice(2) + Date.now().toString(36)
 }
@@ -69,6 +69,7 @@ function killRemoteDownload(t) {
   try {
     if (t.site === 'pornhub') pornhub.cancelDownload?.()
     else if (t.site === 'huangguo') huangguo.cancelDownload?.()
+    else if (t.site === 'kanav') kanav.cancelDownload?.()
   } catch (e) {
     console.warn('中止底层下载失败:', e)
   }
@@ -745,6 +746,100 @@ async function runPornhub(task) {
   }
 }
 
+// kanav：播放页解析出的 m3u8 / mp4 直链下载，文件直接存站点下载根目录（进度口径同 runPornhub）
+async function runKanav(task) {
+  const { videoUrl, format, quality, fileName, baseDir } = task.payload
+  let stage = '准备下载'
+  try {
+    updateTask(task, { status: 'running', errorMessage: undefined })
+    abortIfRequested(task)
+    stage = '下载视频'
+
+    const safeName = file.simpleSanitize(fileName || `kanav_${Date.now()}`)
+    const savePath = `${baseDir}\\${safeName}.mp4`
+
+    // mp4 直链支持 Range 断点续传（部分文件可追加），不做已存在跳过；m3u8 已存在则跳过
+    if (format !== 'mp4') {
+      await isPathExists(savePath, task)
+    }
+
+    // 订阅下载进度：m3u8 按片段计数映射 success/total，mp4 按字节百分比映射 value/total
+    // 高频进度节流：updateTask 会触发全队列排序，事件过密时会拖垮渲染进程
+    let totalSegments = 0
+    let lastUiUpdate = 0
+    let unsubscribe = () => {}
+    try {
+      unsubscribe = kanav.onProgress((progress) => {
+        if (task._cancel || task._pause) {
+          // 任务被取消/暂停：主动中断底层下载，令 startDownload 抛错走收尾
+          kanav.cancelDownload?.()
+          return
+        }
+        const highFreq = progress.type === 'download_progress' || progress.type === 'mp4_progress'
+        if (highFreq) {
+          const now = Date.now()
+          if (now - lastUiUpdate < 200) return
+          lastUiUpdate = now
+        }
+        if (progress.type === 'download_start') {
+          totalSegments = progress.total
+          updateTask(task, { progress: { success: 0, fail: 0, total: totalSegments } })
+        } else if (progress.type === 'download_progress') {
+          updateTask(task, {
+            progress: { success: progress.current, fail: 0, total: progress.total }
+          })
+        } else if (progress.type === 'mp4_progress') {
+          // value 统一为 0-100 百分比口径（与 pixiv 动图/twitter 视频/本地移动一致）
+          updateTask(task, { progress: { value: progress.percent || 0, total: 1 } })
+        } else if (progress.type === 'merge') {
+          updateTask(task, {
+            progress: { success: progress.total, fail: 0, total: progress.total }
+          })
+        }
+      })
+    } catch (e) {
+      console.warn('kanav onProgress 订阅失败:', e)
+    }
+
+    try {
+      const result = await kanav.startDownload({ videoUrl, format, quality, savePath })
+      if (!result || !result.success) {
+        throw new Error(result?.error || '下载失败')
+      }
+      const finalProgress =
+        format === 'mp4'
+          ? { value: 1, total: 1 }
+          : totalSegments > 0
+            ? { success: totalSegments, fail: 0, total: totalSegments }
+            : { success: 1, total: 1 }
+      updateTask(task, {
+        from: 'kanav',
+        status: 'success',
+        progress: finalProgress,
+        localFilePath: result.outputPath || savePath
+      })
+      task.onSuccess?.()
+    } finally {
+      unsubscribe()
+    }
+  } catch (e) {
+    console.log('🚀 ~ runKanav ~ e:', e)
+    if (task._cancel) {
+      kanav.cancelDownload?.()
+      updateTask(task, { status: 'canceled' })
+      return
+    }
+    if (task._pause) {
+      updateTask(task, { status: 'paused' })
+      return
+    }
+    // isPathExists 抛出的「已存在」已把任务置为 existed，这里仅覆盖真实下载错误
+    if (task.status !== 'existed') {
+      updateTask(task, { status: 'error', errorMessage: formatTaskError(e, `${stage}失败`) })
+    }
+  }
+}
+
 async function runPicaman(task) {
   const { comicInfo, baseDir } = task.payload
   let stage = '下载图片'
@@ -1064,6 +1159,9 @@ async function executeTask(task) {
       break
     case 'huangguo':
       await runHuangguo(task)
+      break
+    case 'kanav':
+      await runKanav(task)
       break
     case 'local-move':
       await runLocalMove(task)

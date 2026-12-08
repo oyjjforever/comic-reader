@@ -69,6 +69,7 @@ import twitterImg from '@renderer/assets/twitter.jpg'
 import weiboImg from '@renderer/assets/weibo.ico'
 import picamanImg from '@renderer/assets/picaman.ico'
 import pornhubImg from '@renderer/assets/pornhub.ico'
+import kanavImg from '@renderer/assets/kanav.ico'
 import fourkhdImg from '@renderer/assets/4khd.png'
 import huangguoImg from '@renderer/assets/huangguo.png'
 import fanqieImg from '@renderer/assets/fanqie.png'
@@ -95,7 +96,8 @@ const allSites = [
   { image: weiboImg, key: 'weibo', label: '微博' },
   { image: picamanImg, key: 'picaman', label: 'Picaman' },
   { image: huangguoImg, key: 'huangguo', label: '黄果剧场' },
-  { image: pornhubImg, key: 'pornhub', label: 'Pornhub' }
+  { image: pornhubImg, key: 'pornhub', label: 'Pornhub' },
+  { image: kanavImg, key: 'kanav', label: 'KanAV' }
 ]
 void loadSiteWhitelist()
 const siteList = computed(() => allSites.filter((s) => isSiteAllowed(s.key)))
@@ -109,7 +111,8 @@ const downloadPathFields: Array<{ key: keyof setting; site: string; label: strin
   { key: 'downloadPathPicaman', site: 'picaman', label: 'Picaman 下载路径' },
   { key: 'downloadPathHuangguo', site: 'huangguo', label: '黄果 下载路径' },
   { key: 'downloadPath4khd', site: '4khd', label: '4KHD 下载路径' },
-  { key: 'downloadPathPornhub', site: 'pornhub', label: 'Pornhub 下载路径' }
+  { key: 'downloadPathPornhub', site: 'pornhub', label: 'Pornhub 下载路径' },
+  { key: 'downloadPathKanav', site: 'kanav', label: 'KanAV 下载路径' }
 ]
 const visibleDownloadPathFields = computed(() =>
   downloadPathFields.filter((f) => isSiteAllowed(f.site))

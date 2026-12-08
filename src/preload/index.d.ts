@@ -32,6 +32,9 @@ declare global {
       openExplorer: (path: string) => void
       /** 站点白名单（部署配置，resources/config/site-whitelist.json），空数组=不限制 */
       getSiteWhitelist: () => Promise<string[]>
+      /** 站点 webview 管制：弹窗一律拒绝（站点域名内的改为当前页跳转），站外导航一律拦截；
+       *  guestId 取自 <webview>.getWebContentsId()，须在其 did-attach 之后调用 */
+      restrictSiteGuest: (guestId: number, allowedHosts: string[]) => Promise<boolean>
       unzip: (path: string) => void
       deleteFolder: (folderPath: string) => Promise<boolean>
       /** 仅删除空文件夹（目录非空时报错，不做递归删除） */
@@ -770,6 +773,34 @@ declare global {
         quality?: number | string
         savePath: string
         pageUrl?: string
+      }) => Promise<{
+        success: boolean
+        error?: string
+        outputPath?: string
+        quality?: string
+        segments?: number
+        duration?: number
+      }>
+      cancelDownload: () => Promise<{ success: boolean; message?: string }>
+      onProgress: (
+        callback: (progress: { type: string; [key: string]: unknown }) => void
+      ) => () => void
+    }
+    kanav: {
+      getVideoInfo: (pageUrl: string) => Promise<{
+        success: boolean
+        error?: string
+        pageUrl?: string
+        title?: string
+        videoId?: string
+        nid?: number
+        sources?: Array<{ label: string; url: string; format: 'mp4' | 'm3u8'; quality: number }>
+      }>
+      startDownload: (payload: {
+        videoUrl: string
+        format: 'mp4' | 'm3u8'
+        quality?: number | string
+        savePath: string
       }) => Promise<{
         success: boolean
         error?: string

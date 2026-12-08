@@ -15,6 +15,12 @@ function openExplorer(path: string) {
 function getSiteWhitelist(): Promise<string[]> {
     return ipcRenderer.invoke('site:getWhitelist')
 }
+
+/** 站点 webview 管制：弹窗一律拒绝（站点域名内的改为当前页跳转），站外导航一律拦截。
+ *  guestId 取自 <webview>.getWebContentsId()，须在 webview 的 did-attach 之后调用 */
+function restrictSiteGuest(guestId: number, allowedHosts: string[]): Promise<boolean> {
+    return ipcRenderer.invoke('site:restrict-guest', guestId, allowedHosts)
+}
 function unzip(path: string) {
     // const fileName = FileUtils.getFileNameWithoutExtension(path)
     exec(`7z x ${path} -o${FileUtils}`);
@@ -277,5 +283,6 @@ export default {
     movePath,
     renamePath,
     countFiles,
-    getSiteWhitelist
+    getSiteWhitelist,
+    restrictSiteGuest
 }
