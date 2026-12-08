@@ -21,7 +21,7 @@
 
       <!-- 数字卡片行 -->
       <div class="cards-row">
-        <div v-for="card in cards" :key="card.label" class="stat-card" :title="card.title">
+        <div v-for="card in cards" :key="card.label" class="stat-card">
           <div class="stat-card__label">{{ card.label }}</div>
           <div class="stat-card__value">{{ card.value }}</div>
           <div class="stat-card__note">{{ card.note }}</div>
@@ -387,7 +387,7 @@ const movieTotal = computed(
 )
 
 // ===== 卡片 =====
-const cards = computed<Array<{ label: string; value: string; note: string; title?: string }>>(() => {
+const cards = computed(() => {
   const o = overview.value
   return [
     {
@@ -396,19 +396,9 @@ const cards = computed<Array<{ label: string; value: string; note: string; title
       note: o?.todaySeconds ? '今天已经读过了' : '今天还没开始'
     },
     {
-      label: '近 7 天',
-      value: fmtDuration(o?.last7DaysSeconds ?? 0, true),
-      note: `日均 ${fmtDuration(Math.round((o?.last7DaysSeconds ?? 0) / 7))}`
-    },
-    {
       label: '累计时长',
       value: fmtDuration(o?.totalSeconds ?? 0, true),
       note: `共 ${fmtNumber(o?.totalSessions ?? 0)} 次打开`
-    },
-    {
-      label: '连续阅读',
-      value: `${o?.streakDays ?? 0} 天`,
-      note: (o?.streakDays ?? 0) > 0 ? '保持住！' : '今天读一部就能开始'
     },
     {
       label: '读过作品',
@@ -426,10 +416,7 @@ const cards = computed<Array<{ label: string; value: string; note: string; title
           {
             label: '漫画总数',
             value: totalsReady.value ? fmtTotal(mangaTotal.value) : '—',
-            // 备注最长 9 个字：再长在窄卡片里会被省略号截掉
-            note: '每个文件夹算一部',
-            title:
-              '漫画库里含图片的叶子文件夹，每个算一部（分章存放的每章各算一部）；空文件夹、只有压缩包等的文件夹不计'
+            note: '每个文件夹算一部'
           }
         ]
       : []),
@@ -438,17 +425,7 @@ const cards = computed<Array<{ label: string; value: string; note: string; title
           {
             label: '电影总数',
             value: totalsReady.value ? fmtTotal(movieTotal.value) : '—',
-            note: '全视频文件夹算一部',
-            title: [
-              videoPaths.value.length
-                ? `视频库 ${fmtTotal(workCounts.value.video?.videoFiles ?? 0)} 个视频文件`
-                : '',
-              workCounts.value.book?.videoWorks
-                ? `漫画库 ${fmtTotal(workCounts.value.book.videoWorks)} 个只含视频的叶子文件夹`
-                : ''
-            ]
-              .filter(Boolean)
-              .join(' + ')
+            note: '全视频文件夹算一部'
           }
         ]
       : [])
@@ -879,8 +856,7 @@ onUnmounted(stopTreeWatch)
 // ===== 数字卡片 =====
 .cards-row {
   display: grid;
-  // 最小列宽 132：常见的 1200px 左右内容宽度下 8 张卡片能排成一行（150 时第 8 张会被挤到第二行）
-  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   gap: 10px;
   flex-shrink: 0;
 }
@@ -933,16 +909,11 @@ onUnmounted(stopTreeWatch)
   }
 }
 
-// 卡片挤在一行里变窄时给数值降字号：8 张卡片在常见窗口宽度下每张约 137px，
-// 22px 的"1小时11分"在这个宽度放不下
-@container (max-width: 170px) {
+// 窗口很窄、卡片压到最小列宽（内容区不到 125px）时给数值降一档：22px 的"23小时59分"放不下。
+// 常规宽度下 6 张卡片的内容区约 150px，不触发，保持 22px
+@container (max-width: 125px) {
   .stat-card__value {
     font-size: 20px;
-  }
-}
-@container (max-width: 140px) {
-  .stat-card__value {
-    font-size: 17px;
   }
 }
 
