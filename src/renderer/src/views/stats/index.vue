@@ -346,19 +346,10 @@ function fmtTotal(n: number): string {
 
 // ===== 作品库总数 =====
 // 数据源是主进程的目录树缓存（内存遍历，毫秒级，不读盘）。
-// 漫画 = 漫画库里含图片的文件夹作品，分章 / 分卷的整部算一部；
-// 电影 = 视频库里的视频文件 + 漫画库里的全视频文件夹（书架上的光盘盒，各算一部）
+// 漫画 = 漫画库里含图片的叶子文件夹，每个算一部（分章存放的每章各算一部，不按作品名合并）；
+// 电影 = 视频库里的视频文件 + 漫画库里只含视频的叶子文件夹（书架上的光盘盒，各算一部）
 const settingStore = useSettingStore()
-type WorkCounts = {
-  imageWorks: number
-  imageChapteredWorks: number
-  imageChapterDirs: number
-  videoWorks: number
-  videoChapteredWorks: number
-  videoChapterDirs: number
-  imageFiles: number
-  videoFiles: number
-}
+type WorkCounts = { imageWorks: number; videoWorks: number; imageFiles: number; videoFiles: number }
 /** 各模块的作品计数；模块没配置资源路径，或还没取到时为 undefined */
 const workCounts = ref<Record<string, WorkCounts | undefined>>({})
 
@@ -435,17 +426,10 @@ const cards = computed<Array<{ label: string; value: string; note: string; title
           {
             label: '漫画总数',
             value: totalsReady.value ? fmtTotal(mangaTotal.value) : '—',
-            note: '分章的整部算一部',
-            // 悬浮里给出章节数：分章存放的库，"作品数"和"目录数"差一个数量级，光看备注看不出所以然
-            title: [
-              '漫画库里含图片的文件夹作品',
-              workCounts.value.book?.imageChapteredWorks
-                ? `其中 ${fmtTotal(workCounts.value.book.imageChapteredWorks)} 部是分章 / 分卷存放的，整部算一部（共 ${fmtTotal(workCounts.value.book.imageChapterDirs)} 个章节目录）`
-                : '',
-              '空文件夹不计'
-            ]
-              .filter(Boolean)
-              .join('；')
+            // 备注最长 9 个字：再长在窄卡片里会被省略号截掉
+            note: '每个文件夹算一部',
+            title:
+              '漫画库里含图片的叶子文件夹，每个算一部（分章存放的每章各算一部）；空文件夹、只有压缩包等的文件夹不计'
           }
         ]
       : []),
@@ -460,7 +444,7 @@ const cards = computed<Array<{ label: string; value: string; note: string; title
                 ? `视频库 ${fmtTotal(workCounts.value.video?.videoFiles ?? 0)} 个视频文件`
                 : '',
               workCounts.value.book?.videoWorks
-                ? `漫画库 ${fmtTotal(workCounts.value.book.videoWorks)} 个全视频文件夹`
+                ? `漫画库 ${fmtTotal(workCounts.value.book.videoWorks)} 个只含视频的叶子文件夹`
                 : ''
             ]
               .filter(Boolean)

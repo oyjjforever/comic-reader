@@ -709,86 +709,30 @@ export function get(namespace: string): TreeSnapshotData | null {
 
 /** 作品计数（纯内存遍历，口径见 countWorks） */
 export interface WorkCounts {
-    /** 含图片的文件夹作品（分章 / 分卷的整部算 1 部） */
+    /** 含图片的叶子文件夹（每个算 1 部） */
     imageWorks: number
-    /** 其中分章 / 分卷存放的部数 */
-    imageChapteredWorks: number
-    /** 这些作品下面的章节目录数（不单独计为作品） */
-    imageChapterDirs: number
-    /** 只含视频的文件夹作品（口径同上；书架上的光盘盒） */
+    /** 只含视频的叶子文件夹（每个算 1 部；书架上的光盘盒） */
     videoWorks: number
-    videoChapteredWorks: number
-    videoChapterDirs: number
     /** 图片 / 视频文件总数（全部目录求和，每个文件只属于一个目录） */
     imageFiles: number
     videoFiles: number
 }
 
 /**
- * 归类一部作品：有图片算图片作品，只有视频算视频作品，都没有的不计（空目录、只有压缩包等）。
- * chapterDirs > 0 表示它是分章存放的（章节目录数）
- */
-function classifyWork(
-    counts: WorkCounts,
-    imageCount: number,
-    videoCount: number,
-    chapterDirs = 0
-): void {
-    if (imageCount > 0) {
-        counts.imageWorks++
-        counts.imageChapteredWorks += chapterDirs > 0 ? 1 : 0
-        counts.imageChapterDirs += chapterDirs
-    } else if (videoCount > 0) {
-        counts.videoWorks++
-        counts.videoChapteredWorks += chapterDirs > 0 ? 1 : 0
-        counts.videoChapterDirs += chapterDirs
-    }
-}
-
-/**
- * 数作品。文件夹作品 = 叶子目录，或"子目录全是叶子"的目录——后者是分章 / 分卷的作品，
- * 整部算 1 部（与书架的显示叶同一口径，见 getChildren 的 noLeaf），它下面的章节目录不再单计。
- * 按作品自身 + 各章的文件构成归类（classifyWork）。文件数是全部目录求和：
+ * 数作品。文件夹作品 = 叶子目录（图片 / 视频文件直接放在里面的那一层），每个算一部：
+ * 分章存放的作品，每一章的文件夹各算一部，不按作品名合并（用户定的口径）。非叶子目录
+ * 是分类 / 作品名，不论子目录结构如何都不计。有图片算图片作品，只有视频算视频作品，
+ * 都没有的不计（空目录、只有压缩包等）。文件数是全部目录求和：
  * 文件模块（视频库）的作品是单个视频文件。
  */
 function countWorks(tree: NamespaceTree): WorkCounts {
-    const counts: WorkCounts = {
-        imageWorks: 0,
-        imageChapteredWorks: 0,
-        imageChapterDirs: 0,
-        videoWorks: 0,
-        videoChapteredWorks: 0,
-        videoChapterDirs: 0,
-        imageFiles: 0,
-        videoFiles: 0
-    }
-    // 第一遍：分章 / 分卷的作品整部计，并记下它下面的章节目录
-    const chapterPaths = new Set<string>()
-    for (const node of tree.nodes.values()) {
-        if (node.childPaths.length === 0) continue
-        let allLeaves = true
-        let imageCount = node.imageCount
-        let videoCount = node.videoCount
-        for (const childPath of node.childPaths) {
-            const child = tree.nodes.get(childPath)
-            if (!child || !child.isLeaf) {
-                allLeaves = false
-                break
-            }
-            imageCount += child.imageCount
-            videoCount += child.videoCount
-        }
-        if (!allLeaves) continue
-        classifyWork(counts, imageCount, videoCount, node.childPaths.length)
-        for (const childPath of node.childPaths) chapterPaths.add(childPath)
-    }
-    // 第二遍：其余叶子目录各自算一部
+    const counts: WorkCounts = { imageWorks: 0, videoWorks: 0, imageFiles: 0, videoFiles: 0 }
     for (const node of tree.nodes.values()) {
         counts.imageFiles += node.imageCount
         counts.videoFiles += node.videoCount
-        if (node.childPaths.length === 0 && !chapterPaths.has(node.fullPath)) {
-            classifyWork(counts, node.imageCount, node.videoCount)
-        }
+        if (node.childPaths.length > 0) continue
+        if (node.imageCount > 0) counts.imageWorks++
+        else if (node.videoCount > 0) counts.videoWorks++
     }
     return counts
 }

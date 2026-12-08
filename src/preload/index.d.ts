@@ -276,19 +276,15 @@ declare global {
         nodes: Array<{ p: string; n: string; l: number; m: number; f: number; i: number; v: number; c: string | null; ct: string }>
       } | null>
       /**
-       * 作品计数。imageWorks / videoWorks 为文件夹作品数（分章整部算 1 部；*ChapteredWorks 为其中分章存放的部数，
-       * *ChapterDirs 为这些作品下面的章节目录数）；imageFiles / videoFiles 为文件总数
+       * 作品计数。imageWorks / videoWorks 为含图片 / 只含视频的叶子文件夹数（每个算 1 部，
+       * 分章存放的每章各算一部）；imageFiles / videoFiles 为文件总数
        */
       workCounts: (
         namespace: string,
         roots: string[]
       ) => Promise<{
         imageWorks: number
-        imageChapteredWorks: number
-        imageChapterDirs: number
         videoWorks: number
-        videoChapteredWorks: number
-        videoChapterDirs: number
         imageFiles: number
         videoFiles: number
       } | null>
