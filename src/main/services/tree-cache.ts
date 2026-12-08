@@ -63,6 +63,17 @@ function determineContentType(fileExts: string[]): string {
 
 const isImageExt = (e: string) => IMAGE_EXTENSIONS.includes(e)
 
+/** 目录自身文件里的图片 / 视频个数（与 determineContentType 用同一份扩展名清单） */
+function countMediaFiles(fileExts: string[]): { imageCount: number; videoCount: number } {
+    let imageCount = 0
+    let videoCount = 0
+    for (const e of fileExts) {
+        if (isImageExt(e)) imageCount++
+        else if (VIDEO_EXTENSIONS.includes(e)) videoCount++
+    }
+    return { imageCount, videoCount }
+}
+
 // ===== 类型 =====
 
 /** 内存树节点（childPaths 由扫描/补丁维护，不序列化——可由 fullPath 父子关系推导） */
@@ -72,6 +83,9 @@ interface TreeNode {
     isLeaf: boolean
     mtimeMs: number
     fileCount: number
+    /** 目录自身直接包含的图片 / 视频文件数（作品计数用，不含子目录里的） */
+    imageCount: number
+    videoCount: number
     coverPath: string | null
     contentType: string
     childPaths: string[]
@@ -84,6 +98,9 @@ export interface SnapshotNode {
     l: number
     m: number
     f: number
+    /** 图片 / 视频文件数（v2 起；见 CACHE_VERSION） */
+    i: number
+    v: number
     c: string | null
     ct: string
 }
@@ -96,6 +113,12 @@ export interface TreeSnapshotData {
     builtAt: string
     nodes: SnapshotNode[]
 }
+
+/**
+ * 缓存文件版本。2：节点增加图片 / 视频文件数（i / v）。版本不符的缓存文件直接作废，
+ * 下次访问时全量重扫一次再落盘——不这样做的话旧节点没有这两个数，作品计数会偏小
+ */
+const CACHE_VERSION = 2
 
 interface NamespaceTree {
     namespace: string
@@ -176,12 +199,15 @@ async function scanNode(dirPath: string): Promise<TreeNode | null> {
     try {
         const [entries, stat] = await Promise.all([readDirEntries(dirPath), fsp.stat(dirPath)])
         const firstImage = entries.fileNames.find((n) => isImageExt(path.extname(n).toLowerCase()))
+        const media = countMediaFiles(entries.fileExts)
         return {
             fullPath: dirPath,
             name: basename(dirPath),
             isLeaf: entries.dirNames.length === 0,
             mtimeMs: stat.mtimeMs,
             fileCount: entries.fileNames.length,
+            imageCount: media.imageCount,
+            videoCount: media.videoCount,
             coverPath: firstImage ? path.join(dirPath, firstImage) : null,
             contentType: determineContentType(entries.fileExts),
             childPaths: entries.dirNames.map((d) => path.join(dirPath, d))
@@ -235,12 +261,14 @@ function serialize(tree: NamespaceTree): TreeSnapshotData {
             l: node.isLeaf ? 1 : 0,
             m: Math.round(node.mtimeMs),
             f: node.fileCount,
+            i: node.imageCount,
+            v: node.videoCount,
             c: node.coverPath,
             ct: node.contentType
         })
     }
     return {
-        version: 1,
+        version: CACHE_VERSION,
         namespace: tree.namespace,
         roots: tree.roots,
         builtAt: new Date().toISOString(),
@@ -281,7 +309,7 @@ function readCacheFile(namespace: string, userDataDir: string): TreeSnapshotData
         const file = cacheFilePath(namespace, userDataDir)
         if (!fs.existsSync(file)) return null
         const data = JSON.parse(fs.readFileSync(file, 'utf-8'))
-        if (data?.version !== 1 || !Array.isArray(data.nodes) || !Array.isArray(data.roots)) {
+        if (data?.version !== CACHE_VERSION || !Array.isArray(data.nodes) || !Array.isArray(data.roots)) {
             return null
         }
         return data as TreeSnapshotData
@@ -315,6 +343,8 @@ function hydrate(snapshot: TreeSnapshotData, namespace: string, userDataDir: str
             isLeaf: !!s.l,
             mtimeMs: s.m,
             fileCount: s.f,
+            imageCount: s.i || 0,
+            videoCount: s.v || 0,
             coverPath: s.c,
             contentType: s.ct,
             childPaths: [] // 二次填充
@@ -475,12 +505,15 @@ async function patchDir(tree: NamespaceTree, dirPath: string, done: Set<string>)
 
     // 更新目录自身
     const firstImage = entries.fileNames.find((n) => isImageExt(path.extname(n).toLowerCase()))
+    const media = countMediaFiles(entries.fileExts)
     const freshNode: TreeNode = {
         fullPath: dirPath,
         name: old?.name || basename(dirPath),
         isLeaf: newChildPaths.length === 0,
         mtimeMs: stat.mtimeMs,
         fileCount: entries.fileNames.length,
+        imageCount: media.imageCount,
+        videoCount: media.videoCount,
         coverPath: firstImage ? path.join(dirPath, firstImage) : null,
         contentType: determineContentType(entries.fileExts),
         childPaths: newChildPaths
@@ -489,6 +522,8 @@ async function patchDir(tree: NamespaceTree, dirPath: string, done: Set<string>)
         !old ||
         old.isLeaf !== freshNode.isLeaf ||
         old.fileCount !== freshNode.fileCount ||
+        old.imageCount !== freshNode.imageCount ||
+        old.videoCount !== freshNode.videoCount ||
         old.coverPath !== freshNode.coverPath ||
         old.contentType !== freshNode.contentType ||
         old.childPaths.length !== freshNode.childPaths.length
@@ -527,6 +562,8 @@ async function verifyTree(tree: NamespaceTree): Promise<void> {
                 !oldNode ||
                 oldNode.isLeaf !== node.isLeaf ||
                 oldNode.fileCount !== node.fileCount ||
+                oldNode.imageCount !== node.imageCount ||
+                oldNode.videoCount !== node.videoCount ||
                 oldNode.coverPath !== node.coverPath ||
                 oldNode.contentType !== node.contentType ||
                 oldNode.childPaths.length !== node.childPaths.length
@@ -553,19 +590,18 @@ function snapshotOf(tree: NamespaceTree): TreeSnapshotData {
 }
 
 /**
- * 加载缓存：命中且 roots 匹配 → 水合内存树 + 启动 watcher + 排期后台校验，返回快照；
- * 未命中返回 null（调用方走 refresh）。幂等：同 roots 重复调用直接返回内存快照。
+ * 内存树就绪（roots 一致）直接用；否则读缓存文件水合。未命中返回 null，由调用方决定 refresh
  */
-export async function load(
+async function ensureLoaded(
     namespace: string,
     roots: string[],
-    userDataDir: string = app.getPath('userData')
-): Promise<TreeSnapshotData | null> {
+    userDataDir: string
+): Promise<NamespaceTree | null> {
     const cleanRoots = roots.map(norm).filter(Boolean)
     if (cleanRoots.length === 0) return null
     const existing = store.get(namespace)
     if (existing && sameRoots(existing.roots, cleanRoots)) {
-        return snapshotOf(existing)
+        return existing
     }
     // roots 不一致时不动内存树：返回 null 由调用方决定 refresh（refresh 内部会换树），
     // 避免一次误传 roots 的 load 把已加载的树清空
@@ -586,19 +622,50 @@ export async function load(
         }, VERIFY_DELAY_MS)
     }
     log.info(`[TreeCache] 缓存已加载: ${namespace}，${tree.nodes.size} 个目录`)
-    return snapshotOf(tree)
+    return tree
 }
+
+/**
+ * 加载缓存：命中且 roots 匹配 → 水合内存树 + 启动 watcher + 排期后台校验，返回快照；
+ * 未命中返回 null（调用方走 refresh）。幂等：同 roots 重复调用直接返回内存快照。
+ */
+export async function load(
+    namespace: string,
+    roots: string[],
+    userDataDir: string = app.getPath('userData')
+): Promise<TreeSnapshotData | null> {
+    const tree = await ensureLoaded(namespace, roots, userDataDir)
+    return tree ? snapshotOf(tree) : null
+}
+
+/** 进行中的全量扫描：同一 namespace + roots 的并发请求共用同一次（书架与统计页同时未命中时不重复扫） */
+const refreshing = new Map<string, Promise<TreeSnapshotData | null>>()
 
 /**
  * 全量扫描：建/换内存树 + 立即落盘 + 启动 watcher。首次建树或手动刷新走这里。
  */
-export async function refresh(
+export function refresh(
     namespace: string,
     roots: string[],
     userDataDir: string = app.getPath('userData')
 ): Promise<TreeSnapshotData | null> {
     const cleanRoots = roots.map(norm).filter(Boolean)
-    if (cleanRoots.length === 0) return null
+    if (cleanRoots.length === 0) return Promise.resolve(null)
+    const key = JSON.stringify([namespace, ...cleanRoots])
+    const inflight = refreshing.get(key)
+    if (inflight) return inflight
+    const task = scanWholeTree(namespace, cleanRoots, userDataDir).finally(() =>
+        refreshing.delete(key)
+    )
+    refreshing.set(key, task)
+    return task
+}
+
+async function scanWholeTree(
+    namespace: string,
+    cleanRoots: string[],
+    userDataDir: string
+): Promise<TreeSnapshotData | null> {
     const existing = store.get(namespace)
     if (existing && !sameRoots(existing.roots, cleanRoots)) unload(namespace)
 
@@ -638,6 +705,101 @@ export async function refresh(
 export function get(namespace: string): TreeSnapshotData | null {
     const tree = store.get(namespace)
     return tree ? snapshotOf(tree) : null
+}
+
+/** 作品计数（纯内存遍历，口径见 countWorks） */
+export interface WorkCounts {
+    /** 含图片的文件夹作品（分章 / 分卷的整部算 1 部） */
+    imageWorks: number
+    /** 其中分章 / 分卷存放的部数 */
+    imageChapteredWorks: number
+    /** 这些作品下面的章节目录数（不单独计为作品） */
+    imageChapterDirs: number
+    /** 只含视频的文件夹作品（口径同上；书架上的光盘盒） */
+    videoWorks: number
+    videoChapteredWorks: number
+    videoChapterDirs: number
+    /** 图片 / 视频文件总数（全部目录求和，每个文件只属于一个目录） */
+    imageFiles: number
+    videoFiles: number
+}
+
+/**
+ * 归类一部作品：有图片算图片作品，只有视频算视频作品，都没有的不计（空目录、只有压缩包等）。
+ * chapterDirs > 0 表示它是分章存放的（章节目录数）
+ */
+function classifyWork(
+    counts: WorkCounts,
+    imageCount: number,
+    videoCount: number,
+    chapterDirs = 0
+): void {
+    if (imageCount > 0) {
+        counts.imageWorks++
+        counts.imageChapteredWorks += chapterDirs > 0 ? 1 : 0
+        counts.imageChapterDirs += chapterDirs
+    } else if (videoCount > 0) {
+        counts.videoWorks++
+        counts.videoChapteredWorks += chapterDirs > 0 ? 1 : 0
+        counts.videoChapterDirs += chapterDirs
+    }
+}
+
+/**
+ * 数作品。文件夹作品 = 叶子目录，或"子目录全是叶子"的目录——后者是分章 / 分卷的作品，
+ * 整部算 1 部（与书架的显示叶同一口径，见 getChildren 的 noLeaf），它下面的章节目录不再单计。
+ * 按作品自身 + 各章的文件构成归类（classifyWork）。文件数是全部目录求和：
+ * 文件模块（视频库）的作品是单个视频文件。
+ */
+function countWorks(tree: NamespaceTree): WorkCounts {
+    const counts: WorkCounts = {
+        imageWorks: 0,
+        imageChapteredWorks: 0,
+        imageChapterDirs: 0,
+        videoWorks: 0,
+        videoChapteredWorks: 0,
+        videoChapterDirs: 0,
+        imageFiles: 0,
+        videoFiles: 0
+    }
+    // 第一遍：分章 / 分卷的作品整部计，并记下它下面的章节目录
+    const chapterPaths = new Set<string>()
+    for (const node of tree.nodes.values()) {
+        if (node.childPaths.length === 0) continue
+        let allLeaves = true
+        let imageCount = node.imageCount
+        let videoCount = node.videoCount
+        for (const childPath of node.childPaths) {
+            const child = tree.nodes.get(childPath)
+            if (!child || !child.isLeaf) {
+                allLeaves = false
+                break
+            }
+            imageCount += child.imageCount
+            videoCount += child.videoCount
+        }
+        if (!allLeaves) continue
+        classifyWork(counts, imageCount, videoCount, node.childPaths.length)
+        for (const childPath of node.childPaths) chapterPaths.add(childPath)
+    }
+    // 第二遍：其余叶子目录各自算一部
+    for (const node of tree.nodes.values()) {
+        counts.imageFiles += node.imageCount
+        counts.videoFiles += node.videoCount
+        if (node.childPaths.length === 0 && !chapterPaths.has(node.fullPath)) {
+            classifyWork(counts, node.imageCount, node.videoCount)
+        }
+    }
+    return counts
+}
+
+/**
+ * 作品计数：树未加载时先读缓存文件水合（毫秒级）。缓存未命中返回 null——调用方可触发
+ * refresh 建树，完成后有 tree-cache:updated 通知再取
+ */
+export async function workCounts(namespace: string, roots: string[]): Promise<WorkCounts | null> {
+    const tree = await ensureLoaded(namespace, roots, app.getPath('userData'))
+    return tree ? countWorks(tree) : null
 }
 
 function findTreeWithNode(namespace: string, fullPath: string): NamespaceTree | null {

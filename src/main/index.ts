@@ -494,6 +494,9 @@ app.whenReady().then(async () => {
     treeCache.refresh(namespace, roots)
   )
   ipcMain.handle('tree-cache:get', (_event, namespace: string) => treeCache.get(namespace))
+  ipcMain.handle('tree-cache:work-counts', (_event, namespace: string, roots: string[]) =>
+    treeCache.workCounts(namespace, roots)
+  )
   ipcMain.handle(
     'tree-cache:rescan-dir',
     (_event, namespace: string, dirPath: string, noLeaf?: boolean) =>

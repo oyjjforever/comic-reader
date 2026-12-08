@@ -21,7 +21,7 @@
 
       <!-- 数字卡片行 -->
       <div class="cards-row">
-        <div v-for="card in cards" :key="card.label" class="stat-card">
+        <div v-for="card in cards" :key="card.label" class="stat-card" :title="card.title">
           <div class="stat-card__label">{{ card.label }}</div>
           <div class="stat-card__value">{{ card.value }}</div>
           <div class="stat-card__note">{{ card.note }}</div>
@@ -273,7 +273,8 @@
 </template>
 
 <script lang="ts" setup name="stats">
-import { ref, computed, watch, onActivated } from 'vue'
+import { ref, computed, watch, onActivated, onDeactivated, onUnmounted } from 'vue'
+import { useSettingStore } from '@renderer/plugins/store'
 import type {
   statsOverview,
   statsDaily,
@@ -338,9 +339,64 @@ function fmtNumber(n: number): string {
 function fmtSince(dateStr: string): string {
   return `${Number(dateStr.slice(5, 7))}月${Number(dateStr.slice(8, 10))}日`
 }
+/** 作品总数用千分位给准确数，不折成"万" */
+function fmtTotal(n: number): string {
+  return n.toLocaleString('en-US')
+}
+
+// ===== 作品库总数 =====
+// 数据源是主进程的目录树缓存（内存遍历，毫秒级，不读盘）。
+// 漫画 = 漫画库里含图片的文件夹作品，分章 / 分卷的整部算一部；
+// 电影 = 视频库里的视频文件 + 漫画库里的全视频文件夹（书架上的光盘盒，各算一部）
+const settingStore = useSettingStore()
+type WorkCounts = {
+  imageWorks: number
+  imageChapteredWorks: number
+  imageChapterDirs: number
+  videoWorks: number
+  videoChapteredWorks: number
+  videoChapterDirs: number
+  imageFiles: number
+  videoFiles: number
+}
+/** 各模块的作品计数；模块没配置资源路径，或还没取到时为 undefined */
+const workCounts = ref<Record<string, WorkCounts | undefined>>({})
+
+const bookPaths = computed(() => (settingStore.setting.resourcePaths || []).filter(Boolean))
+const videoPaths = computed(() => (settingStore.setting.videoResourcePaths || []).filter(Boolean))
+
+/**
+ * 取作品计数。树缓存未命中（首次使用 / 升级后缓存作废）时触发一次全量扫描，
+ * 扫完主进程会发 tree-cache:updated，页面收到后再取
+ */
+const loadWorkCounts = async () => {
+  const modules: Array<[string, string[]]> = [
+    ['book', bookPaths.value],
+    ['video', videoPaths.value]
+  ]
+  await Promise.all(
+    modules.map(async ([namespace, paths]) => {
+      if (paths.length === 0) return
+      const counts = await window.treeCache.workCounts(namespace, paths).catch(() => null)
+      if (counts) workCounts.value = { ...workCounts.value, [namespace]: counts }
+      else void window.treeCache.refresh(namespace, paths).catch(() => {})
+    })
+  )
+}
+
+/** 配置了资源路径的模块都取到数才显示，免得合计先小后大地跳 */
+const totalsReady = computed(
+  () =>
+    (!bookPaths.value.length || !!workCounts.value.book) &&
+    (!videoPaths.value.length || !!workCounts.value.video)
+)
+const mangaTotal = computed(() => workCounts.value.book?.imageWorks ?? 0)
+const movieTotal = computed(
+  () => (workCounts.value.video?.videoFiles ?? 0) + (workCounts.value.book?.videoWorks ?? 0)
+)
 
 // ===== 卡片 =====
-const cards = computed(() => {
+const cards = computed<Array<{ label: string; value: string; note: string; title?: string }>>(() => {
   const o = overview.value
   return [
     {
@@ -372,7 +428,46 @@ const cards = computed(() => {
       label: '累计翻页',
       value: fmtNumber(o?.totalPages ?? 0),
       note: '含视频切换'
-    }
+    },
+    // 作品库总数（口径见"作品库总数"一节）；没配置对应资源路径的模块不出卡片
+    ...(bookPaths.value.length
+      ? [
+          {
+            label: '漫画总数',
+            value: totalsReady.value ? fmtTotal(mangaTotal.value) : '—',
+            note: '分章的整部算一部',
+            // 悬浮里给出章节数：分章存放的库，"作品数"和"目录数"差一个数量级，光看备注看不出所以然
+            title: [
+              '漫画库里含图片的文件夹作品',
+              workCounts.value.book?.imageChapteredWorks
+                ? `其中 ${fmtTotal(workCounts.value.book.imageChapteredWorks)} 部是分章 / 分卷存放的，整部算一部（共 ${fmtTotal(workCounts.value.book.imageChapterDirs)} 个章节目录）`
+                : '',
+              '空文件夹不计'
+            ]
+              .filter(Boolean)
+              .join('；')
+          }
+        ]
+      : []),
+    ...(bookPaths.value.length || videoPaths.value.length
+      ? [
+          {
+            label: '电影总数',
+            value: totalsReady.value ? fmtTotal(movieTotal.value) : '—',
+            note: '全视频文件夹算一部',
+            title: [
+              videoPaths.value.length
+                ? `视频库 ${fmtTotal(workCounts.value.video?.videoFiles ?? 0)} 个视频文件`
+                : '',
+              workCounts.value.book?.videoWorks
+                ? `漫画库 ${fmtTotal(workCounts.value.book.videoWorks)} 个全视频文件夹`
+                : ''
+            ]
+              .filter(Boolean)
+              .join(' + ')
+          }
+        ]
+      : [])
   ]
 })
 
@@ -560,6 +655,8 @@ const downloadMax = computed(() => Math.max(1, ...monthlyDownloads.value.map((m)
 // ===== 加载 =====
 async function loadAll() {
   loading.value = true
+  // 作品总数独立于下面的阅读统计：树缓存没命中时它要等后台扫描，不该拖住其它卡片
+  void loadWorkCounts()
   try {
     // 第 4 项是 loadTopWorks()：排行结果由它自己写入 works（切换口径也走它）
     const [o, d, h, , m, favs, tagRows, ratingBook, ratingVideo, downloadMonths] = await Promise.all([
@@ -683,8 +780,23 @@ async function loadAll() {
   }
 }
 
-// keep-alive 页面：每次激活（含首次挂载）刷新，SQL 毫秒级不心疼
-onActivated(loadAll)
+// keep-alive 页面：每次激活（含首次挂载）刷新，SQL 毫秒级不心疼。
+// 激活期间订阅树变更（扫描完成 / 文件监听补丁 / 启动校验）重取作品总数，失活时退订
+let offTreeUpdated: (() => void) | null = null
+const stopTreeWatch = () => {
+  offTreeUpdated?.()
+  offTreeUpdated = null
+}
+onActivated(() => {
+  void loadAll()
+  if (!offTreeUpdated) {
+    offTreeUpdated = window.treeCache.onUpdated(() => {
+      void loadWorkCounts()
+    })
+  }
+})
+onDeactivated(stopTreeWatch)
+onUnmounted(stopTreeWatch)
 </script>
 
 <style scoped lang="scss">
@@ -783,7 +895,8 @@ onActivated(loadAll)
 // ===== 数字卡片 =====
 .cards-row {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  // 最小列宽 132：常见的 1200px 左右内容宽度下 8 张卡片能排成一行（150 时第 8 张会被挤到第二行）
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
   gap: 10px;
   flex-shrink: 0;
 }
@@ -799,6 +912,8 @@ onActivated(loadAll)
     var(--ui-panel-shadow);
   position: relative;
   overflow: hidden;
+  // 数值字号要按卡片自身宽度调（见下面的 @container），卡片得是一个尺寸容器
+  container-type: inline-size;
 
   // 顶部一道品牌橙细条，呼应主题
   &::before {
@@ -822,6 +937,8 @@ onActivated(loadAll)
     color: var(--ui-text-strong);
     margin: 4px 0 2px;
     font-variant-numeric: tabular-nums;
+    // 折成两行会把下面的备注顶歪；放不下时靠降字号，不靠折行
+    white-space: nowrap;
   }
   &__note {
     font-size: 11px;
@@ -829,6 +946,19 @@ onActivated(loadAll)
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+}
+
+// 卡片挤在一行里变窄时给数值降字号：8 张卡片在常见窗口宽度下每张约 137px，
+// 22px 的"1小时11分"在这个宽度放不下
+@container (max-width: 170px) {
+  .stat-card__value {
+    font-size: 20px;
+  }
+}
+@container (max-width: 140px) {
+  .stat-card__value {
+    font-size: 17px;
   }
 }
 
