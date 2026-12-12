@@ -46,30 +46,35 @@
           @mouseenter="onSitesSubmenuHover(true)"
           @mouseleave="onSitesSubmenuHover(false)"
         >
-          <div
-            v-for="item in routeMenuConfig"
-            :key="item.name"
-            class="sites-submenu__item"
-            :class="{ active: isMenuActive(item) }"
-            @click="onSelectRouteItem(item)"
-          >
-            <n-icon v-if="item.icon" :component="item.icon" size="20" />
-            <img v-if="item.image" :src="item.image" width="24" height="24" />
-            <span>{{ item.label }}</span>
+          <!-- 两组各自两列排，中间用分割线区分 -->
+          <div class="sites-submenu__group">
+            <div
+              v-for="item in routeMenuConfig"
+              :key="item.name"
+              class="sites-submenu__item"
+              :class="{ active: isMenuActive(item) }"
+              @click="onSelectRouteItem(item)"
+            >
+              <n-icon v-if="item.icon" :component="item.icon" size="20" />
+              <img v-if="item.image" :src="item.image" width="24" height="24" />
+              <span>{{ item.label }}</span>
+            </div>
           </div>
           <div
             v-if="routeMenuConfig.length > 0 && sitesConfig.length > 0"
             class="sites-submenu__divider"
           ></div>
-          <div
-            v-for="(site, idx) in sitesConfig"
-            :key="site.site"
-            class="sites-submenu__item"
-            :class="{ active: isSiteActive(site.site) }"
-            @click="onSelectSite(site)"
-          >
-            <img :src="site.image" width="24" height="24" />
-            <span>{{ site.label }}</span>
+          <div class="sites-submenu__group">
+            <div
+              v-for="(site, idx) in sitesConfig"
+              :key="site.site"
+              class="sites-submenu__item"
+              :class="{ active: isSiteActive(site.site) }"
+              @click="onSelectSite(site)"
+            >
+              <img :src="site.image" width="24" height="24" />
+              <span>{{ site.label }}</span>
+            </div>
           </div>
         </div>
       </transition>
@@ -421,8 +426,8 @@ const routeMenuConfig = computed(() =>
   [
     { image: missavImg, name: 'missav', label: 'MISSAV' },
     // { image: yfantasyImg, name: 'yfantasy', label: 'yfantasy' },
-    { image: fourkhdImg, name: '4khd', label: '4KHD' },
     { image: fanqieImg, name: 'fanqie', label: '番茄短剧' },
+    { image: fourkhdImg, name: '4khd', label: '4KHD' },
     { image: xiurenImg, name: 'xiuren', label: '秀人网' },
     { image: nudecosplayImg, name: 'nudecosplay', label: 'NudeCosplay' },
     { image: cosplayteleImg, name: 'cosplaytele', label: 'CosplayTele' },
@@ -817,6 +822,13 @@ onUnmounted(() => {
     box-shadow: var(--ui-popover-shadow);
     min-width: 130px;
 
+    // 站点多，两组各自排成两列
+    &__group {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 4px;
+    }
+
     &__item {
       display: flex;
       align-items: center;
@@ -826,8 +838,9 @@ onUnmounted(() => {
       cursor: pointer;
       color: var(--ui-rail-text);
       font-size: 13px;
+      white-space: nowrap;
       transition: all 0.2s ease;
-
+      min-width: 140px;
       img {
         border-radius: 4px;
         object-fit: cover;

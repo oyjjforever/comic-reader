@@ -1,6 +1,6 @@
 <template>
   <div class="wp-gallery-view">
-    <!-- 工具栏：feed + 筛选 + 搜索 -->
+    <!-- 工具栏：feed + 筛选 + 跳页 + 搜索 -->
     <div class="toolbar">
       <div class="tabs">
         <div
@@ -30,34 +30,33 @@
         class="filter filter--wide"
         @update:value="onCategoryChange"
       />
-      <n-checkbox v-model:checked="blockAI" size="small" @update:checked="refetch">
-        屏蔽 AI
-      </n-checkbox>
       <n-tag v-if="termFilter" size="small" closable round @close="clearTerm">
         {{ termFilter.name }}
       </n-tag>
-      <n-button size="small" quaternary @click="openInWebView">在原站打开</n-button>
-      <div class="search">
-        <n-input
-          v-model:value="keyword"
+      <div class="toolbar__right">
+        <!-- 跳页：页数已知时显示 -->
+        <n-pagination
+          v-if="totalPages > 1"
+          :page="page"
+          :page-count="totalPages"
+          :page-slot="7"
           size="small"
-          placeholder="搜索图集"
-          clearable
-          @keyup.enter="onSearch"
-          @clear="onClearSearch"
+          @update:page="onPageChange"
         />
-        <n-button size="small" type="primary" :loading="loading" @click="onSearch"> 搜索 </n-button>
+        <div class="search">
+          <n-input
+            v-model:value="keyword"
+            size="small"
+            placeholder="搜索图集"
+            clearable
+            @keyup.enter="onSearch"
+            @clear="onClearSearch"
+          />
+          <n-button size="small" type="primary" :loading="loading" @click="onSearch">
+            搜索
+          </n-button>
+        </div>
       </div>
-    </div>
-    <!-- 跳页：页数已知时显示 -->
-    <div v-if="totalPages > 1" class="pager-row">
-      <n-pagination
-        :page="page"
-        :page-count="totalPages"
-        :page-slot="7"
-        size="small"
-        @update:page="onPageChange"
-      />
     </div>
     <!-- 列表 -->
     <div v-if="loading && !items.length" class="state-tip">加载中...</div>
@@ -168,14 +167,13 @@
 
 <script lang="ts" setup name="wpGallery">
 import { ref, computed, nextTick, reactive, onMounted, onBeforeUnmount } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
 import {
   NButton,
   NImage,
   NInput,
   NPagination,
   NSelect,
-  NCheckbox,
   NTag,
   useMessage
 } from 'naive-ui'
@@ -186,7 +184,6 @@ import wpGallery, { WP_GALLERY_SITES } from '@renderer/plugins/site-utils/wpGall
 
 const message = useMessage()
 const route = useRoute()
-const router = useRouter()
 
 // 一个组件供三个站点路由共用：站点取自路由末段，实例创建时定下不再变
 // （keep-alive 下每个站点各一个实例，缓存期间 route 会指向别处）
@@ -217,7 +214,6 @@ const feed = ref('popular')
 const rating = ref('all')
 const category = ref('')
 const categoryOptions = ref<Array<{ label: string; value: string }>>([])
-const blockAI = ref(true)
 // 从详情页的分类/标签点过来的筛选（没有分类下拉的站点也能按分类筛）
 const termFilter = ref<{ kind: 'category' | 'tag'; id: string; name: string } | null>(
   null
@@ -266,7 +262,8 @@ function buildQuery() {
     tag: termFilter.value?.kind === 'tag' ? termFilter.value.id : undefined,
     category:
       termFilter.value?.kind === 'category' ? termFilter.value.id : category.value || undefined,
-    blockAI: blockAI.value
+    // AI 作品恒屏蔽（哪些分类 / 标签算 AI 在 preload 的站点配置里），工具栏不提供开关
+    blockAI: true
   }
 }
 
@@ -547,11 +544,6 @@ async function onQuickDownload(item: any) {
   }
 }
 
-// 在应用内嵌网页里打开原站：实例由 layout 按路由补建
-function openInWebView() {
-  router.push({ name: 'site-view', params: { site: siteKey } })
-}
-
 onMounted(async () => {
   try {
     info.value = await wpGallery.fetchSiteInfo(siteKey)
@@ -624,19 +616,19 @@ onBeforeUnmount(() => {
   }
 }
 
+// 跳页 + 搜索靠右成一组；宽度不够换行时也整体换行
+.toolbar__right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
 .search {
   display: flex;
   gap: 8px;
   width: 280px;
   flex-shrink: 0;
-  margin-left: auto;
-}
-
-.pager-row {
-  flex-shrink: 0;
-  display: flex;
-  justify-content: center;
-  padding: 6px 12px 0;
 }
 
 .grid-wrap {

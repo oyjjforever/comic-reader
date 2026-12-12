@@ -44,7 +44,6 @@
         class="filter"
         @update:value="onSortChange"
       />
-      <n-button size="small" quaternary @click="openInWebView">在原站打开</n-button>
       <div class="search">
         <n-input
           v-model:value="keyword"
@@ -151,7 +150,6 @@
 
 <script lang="ts" setup name="rule34video">
 import { ref, computed, nextTick, onBeforeUnmount } from 'vue'
-import { useRouter } from 'vue-router'
 import { NButton, NImage, NInput, NSelect, useMessage } from 'naive-ui'
 import { PlayCircleOutline, CloudDownload } from '@vicons/ionicons5'
 import ResponsiveVirtualGrid from '@renderer/components/responsive-virtual-grid.vue'
@@ -159,7 +157,6 @@ import errorImg from '@renderer/assets/error.png'
 import rule34video, { SITE_ORIGIN } from '@renderer/plugins/site-utils/rule34video.js'
 
 const message = useMessage()
-const router = useRouter()
 
 // 排序只对搜索生效（排行页固定按评分）
 const SORT_OPTIONS = [
@@ -489,11 +486,6 @@ async function onQuickDownload(item: any) {
   } catch (e: any) {
     message.error(e?.message || '下载失败')
   }
-}
-
-// 在应用内嵌网页里打开原站：实例由 layout 按路由补建
-function openInWebView() {
-  router.push({ name: 'site-view', params: { site: rule34video.SITE } })
 }
 
 loadGroups()
