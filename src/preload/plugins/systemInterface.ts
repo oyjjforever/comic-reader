@@ -242,6 +242,48 @@ async function countFiles(paths: string[]): Promise<{ count: number; size: numbe
     return { count, size };
 }
 
+/**
+ * 批量版 countFiles：逐路径统计，结果与入参一一对应。
+ * 限并发（同时最多 8 个路径）——全选 / 只移动子文件夹一次带上几百个路径，
+ * 全放开会同时发起上万次 stat。目录不可读的保持 0（移动阶段会逐项报失败）
+ */
+async function countFilesBatch(paths: string[]): Promise<Array<{ count: number; size: number }>> {
+    const results = paths.map(() => ({ count: 0, size: 0 }));
+    let cursor = 0;
+    await Promise.all(
+        Array.from({ length: Math.min(8, paths.length) }, async () => {
+            while (cursor < paths.length) {
+                const i = cursor++;
+                try {
+                    results[i] = await countFiles([paths[i]]);
+                } catch {
+                    /* 路径不可访问：跳过 */
+                }
+            }
+        })
+    );
+    return results;
+}
+
+/** 目录的直接子文件夹名称（只看一层，不含文件）。移动弹窗的「只移动子文件夹」用：
+ *  移动对象以磁盘现状为准，不走树缓存（缓存补丁有防抖延迟，网络盘没有 watcher） */
+async function listSubfolders(
+    folderPath: string
+): Promise<{ success: boolean; names?: string[]; error?: string }> {
+    try {
+        const stats = await fs.stat(folderPath);
+        if (!stats.isDirectory()) {
+            throw new Error('路径不是文件夹');
+        }
+        const entries = await fs.readdir(folderPath, { withFileTypes: true });
+        const names = entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+        return { success: true, names };
+    } catch (error) {
+        console.error('Failed to list subfolders:', error);
+        return { success: false, error: error instanceof Error ? error.message : String(error) };
+    }
+}
+
 /** 重命名（同目录改名，文件与目录通用），返回新路径 */
 async function renamePath(
     srcPath: string,
@@ -282,7 +324,9 @@ export default {
     createFolder,
     movePath,
     renamePath,
-    countFiles,
-    getSiteWhitelist,
+  countFiles,
+  countFilesBatch,
+  listSubfolders,
+  getSiteWhitelist,
     restrictSiteGuest
 }

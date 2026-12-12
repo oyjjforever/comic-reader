@@ -2,15 +2,29 @@
   <n-modal
     :show="show"
     preset="card"
-    title="移动到..."
+    :title="dialogTitle"
     style="width: 520px"
     :bordered="false"
     @update:show="(v: boolean) => emit('update:show', v)"
   >
     <div class="move-dialog-summary">
-      <span class="move-dialog-count">共 {{ items.length }} 项</span>
+      <span class="move-dialog-count">共 {{ itemCount }} 项</span>
       <span class="move-dialog-names" :title="displayNames">{{ displayNames }}</span>
     </div>
+    <!-- 只移动子文件夹（目录树右键移动文件夹时提供）：勾选 = 把该文件夹下的全部子文件夹移到
+         目标位置，文件夹本身留在原位；不勾选 = 移动整个文件夹 -->
+    <n-tooltip v-if="moveSubfolders" trigger="hover" :disabled="subfolderCount === 0">
+      <template #trigger>
+        <n-checkbox
+          v-model:checked="subfoldersOnly"
+          class="move-dialog-subfolders"
+          :disabled="subfolderCount === 0"
+        >
+          只移动子文件夹{{ subfolderHint }}
+        </n-checkbox>
+      </template>
+      只把该文件夹下的子文件夹移到目标位置，文件夹本身（及直接放在其中的文件）留在原位
+    </n-tooltip>
     <!-- 工具栏：搜索 + 对选中节点的新建/删除（空文件夹） -->
     <div class="move-dialog-toolbar">
       <n-input
@@ -109,6 +123,7 @@ import {
   NInput,
   NIcon,
   NTooltip,
+  NCheckbox,
   useDialog,
   useMessage
 } from 'naive-ui'
@@ -122,20 +137,24 @@ interface MoveDialogProps {
   items: any[]
   /** 模块标识（book/video），全量树缓存按模块区分 */
   namespace?: string
-  // 禁止作为目标的路径（如被移动的文件夹本身）
+  // 禁止作为目标的路径（如被移动的文件夹本身）及其子树
   invalidDestinations?: string[]
   moving?: boolean
+  /** 提供「只移动子文件夹」勾选项（目录树右键移动文件夹时用；移动作品时不提供） */
+  moveSubfolders?: boolean
 }
 
 const props = withDefaults(defineProps<MoveDialogProps>(), {
   invalidDestinations: () => [],
   moving: false,
-  namespace: 'default'
+  namespace: 'default',
+  moveSubfolders: false
 })
 
 const emit = defineEmits<{
   (e: 'update:show', value: boolean): void
-  (e: 'confirm', destFolderPath: string): void
+  /** subfoldersOnly：只移动源文件夹（items[0]）下的子文件夹，文件夹本身留在原位 */
+  (e: 'confirm', destFolderPath: string, subfoldersOnly: boolean): void
   /** 弹窗内树结构变化过（新建/删除文件夹）时，关闭弹窗一次性通知父组件刷新 */
   (e: 'tree-changed', parentPaths: string[]): void
 }>()
@@ -174,7 +193,45 @@ const selectedPath = computed(() => selectedKeys.value[0] || '')
 // 选中的是否为资源库根节点（根不可删除）
 const selectedIsRoot = computed(() => rootPaths.value.includes(selectedPath.value))
 
+// ===== 只移动子文件夹（目录树右键移动文件夹） =====
+const subfoldersOnly = ref(false)
+// 源文件夹的直接子文件夹数：打开弹窗时现读磁盘（-1 = 还没读到，不显示数量），0 时勾选项禁用
+const subfolderCount = ref(-1)
+let subfolderCountSeq = 0
+
+// 每次打开调用：勾选态重置回默认（= 移动整个文件夹），并读取子文件夹数
+const loadSubfolderCount = async () => {
+  subfoldersOnly.value = false
+  const source = props.items[0]?.fullPath
+  const seq = ++subfolderCountSeq
+  subfolderCount.value = -1
+  if (!props.moveSubfolders || !source) return
+  const res = await window.systemInterface.listSubfolders(source)
+  // 弹窗已关闭或换成别的文件夹：丢弃过期结果
+  if (seq !== subfolderCountSeq) return
+  subfolderCount.value = res.success ? (res.names?.length ?? 0) : -1
+  // 数量还没读出来时就勾上了，结果一个子文件夹都没有：退回不可勾选的默认态
+  if (subfolderCount.value === 0) subfoldersOnly.value = false
+}
+
+const dialogTitle = computed(() => (subfoldersOnly.value ? '移动子文件夹到...' : '移动到...'))
+
+// 勾选项标签里的数量说明（紧贴文字，不留空隙）：读到几个显示几个，0 个说明原因，没读到不带
+const subfolderHint = computed(() =>
+  subfolderCount.value > 0
+    ? `（${subfolderCount.value} 个）`
+    : subfolderCount.value === 0
+      ? '（该文件夹下没有子文件夹）'
+      : ''
+)
+
+// 勾选后移动对象是源文件夹下的全部子文件夹
+const itemCount = computed(() =>
+  subfoldersOnly.value && subfolderCount.value > 0 ? subfolderCount.value : props.items.length
+)
+
 const displayNames = computed(() => {
+  if (subfoldersOnly.value) return `${props.items[0]?.name || ''} 下的子文件夹`
   const names = props.items.map((item) => item.name).filter(Boolean)
   if (names.length <= 3) return names.join('、')
   return `${names.slice(0, 3).join('、')} 等 ${names.length} 项`
@@ -276,9 +333,17 @@ const renderTreeLabel = ({ option }: { option: any }) => {
 
 // ===== 树节点 =====
 
-// 根节点始终可选；被移动的文件夹本身不可作为目标
+// 被移动项本身及其子树都不可作为目标：移到自身或自己的子目录下必然失败（movePath 会拒绝）；
+// 「只移动子文件夹」时目标落在源文件夹的子树里还会移一半剩一半，一并禁掉。
+// 比较前归一：弹窗全量树是正斜杠路径，被移动项可能是设置里的原始路径（反斜杠）或库表记录
+const pathKey = (p: string) => p.replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase()
+
 const isNodeDisabled = (option: any) => {
-  return props.invalidDestinations.includes(option.fullPath)
+  const key = pathKey(option.fullPath)
+  return props.invalidDestinations.some((d) => {
+    const dk = pathKey(d)
+    return key === dk || key.startsWith(dk + '/')
+  })
 }
 
 const nodeProps = ({ option }: { option: any }) => {
@@ -443,6 +508,7 @@ watch(
       searchKeyword.value = ''
       expandedKeys.value = [...rootPaths.value]
       dirtyParents.clear()
+      void loadSubfolderCount()
       const cached = moduleTreeCache.get(cacheKey.value)
       if (cached) {
         decorateDisabled(cached)
@@ -452,10 +518,13 @@ watch(
         fullTree.value = []
         buildFullTree().then(restoreLastSelection)
       }
-    } else if (dirtyParents.size > 0) {
-      const parents = Array.from(dirtyParents)
-      dirtyParents.clear()
-      emit('tree-changed', parents)
+    } else {
+      subfolderCountSeq++ // 关闭后不再接收子文件夹数的迟到结果
+      if (dirtyParents.size > 0) {
+        const parents = Array.from(dirtyParents)
+        dirtyParents.clear()
+        emit('tree-changed', parents)
+      }
     }
   }
 )
@@ -478,7 +547,7 @@ const handleConfirm = () => {
   } catch {
     /* 存储不可用时静默跳过，不影响本次移动 */
   }
-  emit('confirm', selectedPath.value)
+  emit('confirm', selectedPath.value, subfoldersOnly.value)
 }
 </script>
 
@@ -500,6 +569,11 @@ const handleConfirm = () => {
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+}
+
+.move-dialog-subfolders {
+  display: flex;
+  margin-bottom: 8px;
 }
 
 .move-dialog-toolbar {

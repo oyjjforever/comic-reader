@@ -81,6 +81,12 @@ declare global {
       ) => Promise<{ success: boolean; newPath?: string; error?: string }>
       /** 递归统计路径列表的文件数与总大小（文件计 1，目录计其下所有文件） */
       countFiles: (paths: string[]) => Promise<{ count: number; size: number }>
+      /** 批量版 countFiles：逐路径统计（限并发），结果与入参一一对应 */
+      countFilesBatch: (paths: string[]) => Promise<Array<{ count: number; size: number }>>
+      /** 目录的直接子文件夹名称（只看一层，不含文件） */
+      listSubfolders: (
+        folderPath: string
+      ) => Promise<{ success: boolean; names?: string[]; error?: string }>
     }
     media: {
       getFolderTree: (dirPath: string, noLeaf: boolean) => Promise<FolderInfo[]>
@@ -145,6 +151,19 @@ declare global {
         videoCovers: number
         readingSessions: number
       }>
+      /** 批量版 countAffected：各表只读一次，结果与入参一一对应 */
+      countAffectedBatch: (srcPaths: string[]) => Promise<
+        Array<{
+          favorites: number
+          ratings: number
+          folderTags: number
+          browseHistory: number
+          downloadHistory: number
+          videoBookmarks: number
+          videoCovers: number
+          readingSessions: number
+        }>
+      >
       migrateByMove: (srcPath: string, destFolderPath: string) => Promise<{
         favorites: number
         ratings: number

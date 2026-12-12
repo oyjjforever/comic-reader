@@ -333,6 +333,7 @@
       :items="moveDialogObject.items"
       :invalid-destinations="moveDialogObject.invalidDestinations"
       :moving="moveDialogObject.moving"
+      :move-subfolders="moveDialogObject.moveSubfolders"
       @confirm="handleMoveConfirm"
       @tree-changed="onMoveDialogTreeChanged"
     />
@@ -368,6 +369,8 @@ import {
   ArrowNext24Regular,
   ArrowPrevious24Regular,
   SquareMultiple24Regular,
+  CheckboxChecked24Regular,
+  CheckboxUnchecked24Regular,
   BookmarkAdd24Regular,
   BookmarkOff24Filled,
   TagLock24Regular,
@@ -1510,6 +1513,23 @@ async function handleContextMenu(e: MouseEvent, folder: FolderInfo) {
           handleCardClick(folder)
         }
       },
+      // 多选模式下：全选当前显示的卡片（按现有关键字/筛选后的列表）/ 清空选中（仍留在多选模式）
+      {
+        label: `全选 (${grid.filterRows.length})`,
+        icon: h(NIcon, {
+          component: CheckboxChecked24Regular
+        }),
+        hidden: !isMultiSelectMode.value,
+        onClick: () => selectAllCards()
+      },
+      {
+        label: `取消全选 (${selectedCards.value.length})`,
+        icon: h(NIcon, {
+          component: CheckboxUnchecked24Regular
+        }),
+        hidden: !isMultiSelectMode.value || selectedCards.value.length === 0,
+        onClick: () => deselectAllCards()
+      },
       {
         label: '取消收藏',
         icon: h(NIcon, {
@@ -1632,6 +1652,8 @@ async function handleContextMenu(e: MouseEvent, folder: FolderInfo) {
               : [folder]
           moveDialogObject.items = items
           moveDialogObject.invalidDestinations = items.map((item) => item.fullPath)
+          // 移动作品：不提供「只移动子文件夹」
+          moveDialogObject.moveSubfolders = false
           moveDialogObject.show = true
         }
       },
@@ -1896,11 +1918,14 @@ const moveDialogObject = reactive<{
   items: any[]
   invalidDestinations: string[]
   moving: boolean
+  /** 弹窗是否提供「只移动子文件夹」：目录树右键移动文件夹为 true，移动作品为 false */
+  moveSubfolders: boolean
 }>({
   show: false,
   items: [],
   invalidDestinations: [],
-  moving: false
+  moving: false,
+  moveSubfolders: false
 })
 
 // 路径迁移影响项的展示标签（与 path-migration 服务返回的字段对应）
@@ -1917,17 +1942,17 @@ const AFFECTED_LABELS = [
 
 type AffectedSummary = Awaited<ReturnType<typeof window.pathMigration.countAffected>>
 
-// 移动确认弹窗：总是弹出，展示移动作品数、文件总数与目标位置；有关联记录时附上分表条数
+// 移动确认弹窗：总是弹出，展示移动规模与目标位置；有关联记录时附上分表条数。
+// moveLine：首行文案，默认按文件数说；只移动子文件夹时换成子文件夹口径（整批都是空文件夹时没有文件数可说）
 const confirmPathMigration = (
   summary: AffectedSummary,
   itemCount: number,
   fileCount: number,
-  destFolderPath: string
+  destFolderPath: string,
+  moveLine: string = `即将移动 ${fileCount === itemCount ? itemCount : fileCount} 个文件到：`
 ): Promise<boolean> => {
   const entries = AFFECTED_LABELS.filter(([key]) => summary[key] > 0)
   const total = entries.reduce((sum, [key]) => sum + summary[key], 0)
-  // 全是单文件（无文件夹）时直接说文件数，否则标注作品内文件总数
-  const moveLine = `即将移动 ${fileCount === itemCount ? itemCount : fileCount} 个文件到：`
   return new Promise((resolve) => {
     dialog.info({
       title: '确认移动',
@@ -2104,17 +2129,60 @@ const promptDeleteEmptyParents = async (movedFiles: Array<{ fullPath: string }>)
   }
 }
 
+// 只移动子文件夹：源文件夹下的全部直接子文件夹（现读磁盘、只看一层，以确认时的现状为准——
+// 弹窗里的数量只是打开时的提示；每个子文件夹连同其内容整体移动，源文件夹里的散文件不动）。
+// 路径沿用源文件夹的分隔符风格：树节点是正斜杠路径，资源根可能是设置里的原始反斜杠路径
+const listSubfolderItems = async (sourcePath: string) => {
+  const res = await window.systemInterface.listSubfolders(sourcePath)
+  if (!res.success) throw new Error(res.error)
+  const base = sourcePath.replace(/[\\/]+$/, '')
+  const sep = sourcePath.includes('/') ? '/' : '\\'
+  return (res.names || []).map((name) => ({ name, fullPath: `${base}${sep}${name}` }))
+}
+
+// 子文件夹移走后的收尾：源文件夹的显示子节点被清空，自身的显示态可能跟着变——收起展开箭头；
+// 书架口径下变成叶子的源文件夹不再进树。先让主进程补丁源目录（节点不在当前树上时
+// reloadTreeNodeChildren 会直接跳过，所以这里显式补一次），再重载其父节点：顺序不能反，
+// 父节点先取会拿到旧的叶子标记
+const onSubfoldersMovedOut = async (sourcePath: string) => {
+  await props
+    .provideTree(sourcePath, { rescan: true })
+    .catch((e) => console.warn(`刷新源文件夹失败: ${sourcePath}`, e))
+  const parent = getParentPath(sourcePath)
+  if (parent) await reloadTreeNodeChildren(parent)
+}
+
 // 确认移动：文件夹作品进后台队列执行（任务面板显示进度），完成后同步迁移收藏/评分等关联记录；
-// 纯单文件移动体量小，直接同步执行不走队列，完成后检查源父文件夹是否已无视频文件
-const handleMoveConfirm = async (destFolderPath: string) => {
-  const items = moveDialogObject.items
-  if (!items.length) return
+// 纯单文件移动体量小，直接同步执行不走队列，完成后检查源父文件夹是否已无视频文件。
+// subfoldersOnly（目录树右键「只移动子文件夹」）：移动对象换成源文件夹下的全部直接子文件夹，
+// 源文件夹本身留在原位；子文件夹都是目录，不走单文件直移
+const handleMoveConfirm = async (destFolderPath: string, subfoldersOnly = false) => {
+  const dialogItems = moveDialogObject.items
+  if (!dialogItems.length) return
   moveDialogObject.moving = true
   try {
-    // 预统计：关联记录条数（弹窗明细用）+ 逐作品递归文件数与大小（弹窗展示规模，size 供任务面板累计已移动字节）
+    let items = dialogItems
+    let subfoldersSource = ''
+    if (subfoldersOnly) {
+      subfoldersSource = dialogItems[0].fullPath
+      try {
+        items = await listSubfolderItems(subfoldersSource)
+      } catch (e: any) {
+        message.error(`读取子文件夹失败: ${e?.message || e}`)
+        return
+      }
+      if (items.length === 0) {
+        message.warning('该文件夹下没有子文件夹')
+        return
+      }
+    }
+
+    // 预统计：关联记录条数（弹窗明细用）+ 逐项递归文件数与大小（弹窗展示规模，size 供任务面板累计
+    // 已移动字节）。走批量接口：全选 / 只移动子文件夹一次几百项，逐项调用要各扫几百遍全表
+    const paths = items.map((item) => item.fullPath)
     const [stats, itemFileStats] = await Promise.all([
-      Promise.all(items.map((item) => window.pathMigration.countAffected(item.fullPath))),
-      Promise.all(items.map((item) => window.systemInterface.countFiles([item.fullPath])))
+      window.pathMigration.countAffectedBatch(paths),
+      window.systemInterface.countFilesBatch(paths)
     ])
     const fileCount = itemFileStats.reduce((sum, r) => sum + r.count, 0)
     const emptySummary = () =>
@@ -2123,13 +2191,24 @@ const handleMoveConfirm = async (destFolderPath: string) => {
       for (const [key] of AFFECTED_LABELS) acc[key] += cur[key]
       return acc
     }, emptySummary())
-    // 总是弹窗确认：展示移动文件数与目标位置，有关联记录时附上分表条数
+    // 总是弹窗确认：展示移动规模与目标位置，有关联记录时附上分表条数
     moveDialogObject.moving = false
-    const confirmed = await confirmPathMigration(summary, items.length, fileCount, destFolderPath)
+    const moveLine = subfoldersSource
+      ? `即将移动「${dialogItems[0].name}」下的 ${items.length} 个子文件夹${
+          fileCount > 0 ? `（共 ${fileCount} 个文件）` : ''
+        }到：`
+      : undefined
+    const confirmed = await confirmPathMigration(
+      summary,
+      items.length,
+      fileCount,
+      destFolderPath,
+      moveLine
+    )
     if (!confirmed) return
 
     // 纯单文件移动：直接执行，量小无需队列
-    if (items.every(isFileCard)) {
+    if (!subfoldersSource && items.every(isFileCard)) {
       moveDialogObject.moving = true
       const { succeeded, failCount } = await moveFilesDirectly(items, destFolderPath)
       onMoveTaskFinished(succeeded, failCount, destFolderPath, '文件', false)
@@ -2139,10 +2218,11 @@ const handleMoveConfirm = async (destFolderPath: string) => {
       return
     }
 
-    // 文件夹（或文件+文件夹混合）移动：加入后台任务队列，逐作品移动并迁移关联记录，任务面板显示进度
+    // 文件夹（或文件+文件夹混合）移动：加入后台任务队列，逐项移动并迁移关联记录，任务面板显示进度
+    const itemLabel = subfoldersSource ? '文件夹' : '作品'
     queue.addTask({
       site: 'local-move',
-      title: '[文件移动] ' + (items.length > 1 ? `移动 ${items.length} 个作品` : items[0].name),
+      title: '[文件移动] ' + (items.length > 1 ? `移动 ${items.length} 个${itemLabel}` : items[0].name),
       type: props.namespace,
       payload: {
         items: items.map((item, i) => ({
@@ -2152,8 +2232,10 @@ const handleMoveConfirm = async (destFolderPath: string) => {
         })),
         destFolderPath
       },
-      onFinish: (succeeded: Array<{ fullPath: string; name: string }>, failCount: number) =>
-        onMoveTaskFinished(succeeded, failCount, destFolderPath)
+      onFinish: (succeeded: Array<{ fullPath: string; name: string }>, failCount: number) => {
+        onMoveTaskFinished(succeeded, failCount, destFolderPath, itemLabel)
+        if (subfoldersSource && succeeded.length) void onSubfoldersMovedOut(subfoldersSource)
+      }
     })
     message.info('已加入任务队列')
 
@@ -2324,6 +2406,8 @@ async function handleFolderContextMenu(e: MouseEvent, folder: any) {
           onClick: () => {
             moveDialogObject.items = [folder]
             moveDialogObject.invalidDestinations = [folder.fullPath]
+            // 目录树移动的是文件夹：提供「只移动子文件夹」
+            moveDialogObject.moveSubfolders = true
             moveDialogObject.show = true
           }
         },
@@ -2501,6 +2585,17 @@ const toggleMultiSelectMode = (data?: boolean) => {
   }
 }
 
+// 全选：选中当前网格显示的全部卡片（现有关键字/筛选后的列表，不在显示中的不选）
+const selectAllCards = () => {
+  if (!isMultiSelectMode.value) return
+  selectedCards.value = [...grid.filterRows]
+}
+
+// 取消全选：清空选中，仍留在多选模式
+const deselectAllCards = () => {
+  selectedCards.value = []
+}
+
 // 处理卡片点击事件（用于多选）
 const handleCardClick = async (folder: FolderInfo) => {
   if (isMultiSelectMode.value) {
@@ -2517,10 +2612,11 @@ const handleCardClick = async (folder: FolderInfo) => {
   }
 }
 
+// 已选路径集合：每张卡片渲染时都要查一次选中态，全选后选中项成百上千，不能逐个 some
+const selectedCardPaths = computed(() => new Set(selectedCards.value.map((card) => card.fullPath)))
+
 // 检查卡片是否被选中
-const isCardSelected = (folder: FolderInfo) => {
-  return selectedCards.value.some((card) => card.fullPath === folder.fullPath)
-}
+const isCardSelected = (folder: FolderInfo) => selectedCardPaths.value.has(folder.fullPath)
 
 // 事件与生命周期
 onMounted(async () => {

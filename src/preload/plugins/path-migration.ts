@@ -40,6 +40,19 @@ interface RowWithPath {
     module?: string
 }
 
+/** 一个源路径在各表命中的行（精确命中或为其子孙路径） */
+interface AffectedRows {
+    favHits: RowWithPath[]
+    ratingHits: RowWithPath[]
+    tagHits: RowWithPath[]
+    browseHits: RowWithPath[]
+    downloadHits: RowWithPath[]
+    bookmarkHits: RowWithPath[]
+    sessionHits: RowWithPath[]
+    /** 需要迁移封面缓存的视频文件路径 */
+    videoPaths: string[]
+}
+
 const emptySummary = (): AffectedSummary => ({
     favorites: 0,
     ratings: 0,
@@ -59,12 +72,52 @@ const matchRows = <T extends RowWithPath>(rows: T[], normOld: string): T[] =>
     })
 
 /**
- * 收集各表受影响的行，并汇总其中需要迁移封面缓存的视频文件路径
- * （video_bookmarks 全部是视频；其余表仅 video 模块的 fullPath 是视频文件）
+ * 批量版匹配：每行归入它精确命中或作为其子孙路径命中的全部源路径，
+ * 返回与 normOlds 一一对应的行列表。口径与逐个 startsWith 完全一致，但每行只沿
+ * 祖先链查一遍（路径长度次哈希查找）——全选 / 只移动子文件夹一次几百个源路径时，
+ * 逐行逐源前缀比较是几十万到上亿次字符串操作
  */
-const collectAffected = async (srcPath: string) => {
+const matchRowsBatch = <T extends RowWithPath>(rows: T[], normOlds: string[]): T[][] => {
+    const out = normOlds.map(() => [] as T[])
+    const owners = new Map<string, number[]>()
+    normOlds.forEach((n, i) => {
+        const list = owners.get(n)
+        if (list) list.push(i)
+        else owners.set(n, [i])
+    })
+    for (const r of rows) {
+        let n = normalize(r.path)
+        while (true) {
+            const idxs = owners.get(n)
+            if (idxs) for (const i of idxs) out[i].push(r)
+            const cut = n.lastIndexOf('/')
+            if (cut < 0) break
+            n = n.slice(0, cut)
+        }
+    }
+    return out
+}
+
+/**
+ * 收集各表受影响的行，并汇总其中需要迁移封面缓存的视频文件路径
+ * （video_bookmarks 全部是视频；其余表仅 video 模块的 fullPath 是视频文件）。
+ * 批量版：各表只读一次，返回与 srcPaths 一一对应
+ */
+const collectAffectedBatch = async (srcPaths: string[]): Promise<AffectedRows[]> => {
+    const result: AffectedRows[] = srcPaths.map(() => ({
+        favHits: [],
+        ratingHits: [],
+        tagHits: [],
+        browseHits: [],
+        downloadHits: [],
+        bookmarkHits: [],
+        sessionHits: [],
+        videoPaths: []
+    }))
+    if (srcPaths.length === 0) return result
+
     const d = await getDb()
-    const normOld = normalize(trimSep(srcPath))
+    const normOlds = srcPaths.map((p) => normalize(trimSep(p)))
 
     const [favRows, ratingRows, tagRows, browseRows, downloadRows, bookmarkRows, sessionRows] = await Promise.all([
         d.all<RowWithPath[]>('SELECT id, fullPath AS path, module FROM favorites'),
@@ -76,52 +129,64 @@ const collectAffected = async (srcPath: string) => {
         d.all<RowWithPath[]>('SELECT id, full_path AS path, module FROM reading_sessions')
     ])
 
-    const favHits = matchRows(favRows, normOld)
-    const ratingHits = matchRows(ratingRows, normOld)
-    const tagHits = matchRows(tagRows, normOld)
-    const browseHits = matchRows(browseRows, normOld)
-    const downloadHits = matchRows(downloadRows, normOld)
-    const bookmarkHits = matchRows(bookmarkRows, normOld)
-    const sessionHits = matchRows(sessionRows, normOld)
+    const [favHits, ratingHits, tagHits, browseHits, downloadHits, bookmarkHits, sessionHits] = [
+        matchRowsBatch(favRows, normOlds),
+        matchRowsBatch(ratingRows, normOlds),
+        matchRowsBatch(tagRows, normOlds),
+        matchRowsBatch(browseRows, normOlds),
+        matchRowsBatch(downloadRows, normOlds),
+        matchRowsBatch(bookmarkRows, normOlds),
+        matchRowsBatch(sessionRows, normOlds)
+    ]
 
-    const videoPathSet = new Set<string>()
-    bookmarkHits.forEach((r) => videoPathSet.add(r.path))
-        ;[favHits, ratingHits, browseHits, downloadHits, sessionHits].forEach((hits) => {
+    result.forEach((affected, i) => {
+        affected.favHits = favHits[i]
+        affected.ratingHits = ratingHits[i]
+        affected.tagHits = tagHits[i]
+        affected.browseHits = browseHits[i]
+        affected.downloadHits = downloadHits[i]
+        affected.bookmarkHits = bookmarkHits[i]
+        affected.sessionHits = sessionHits[i]
+
+        const videoPathSet = new Set<string>()
+        affected.bookmarkHits.forEach((r) => videoPathSet.add(r.path))
+        ;[
+            affected.favHits,
+            affected.ratingHits,
+            affected.browseHits,
+            affected.downloadHits,
+            affected.sessionHits
+        ].forEach((hits) => {
             hits.forEach((hit) => {
                 if (hit.module === 'video') {
                     videoPathSet.add(hit.path)
                 }
             })
         })
-
-    return {
-        favHits,
-        ratingHits,
-        tagHits,
-        browseHits,
-        downloadHits,
-        bookmarkHits,
-        sessionHits,
-        videoPaths: [...videoPathSet]
-    }
+        affected.videoPaths = [...videoPathSet]
+    })
+    return result
 }
 
+/** 单个源路径的受影响行（迁移内核 migratePaths 用） */
+const collectAffected = async (srcPath: string): Promise<AffectedRows> =>
+    (await collectAffectedBatch([srcPath]))[0]
+
 /**
- * 统计移动 srcPath 会影响的关联记录条数（封面缓存仅统计已存在缓存的）
+ * 批量统计：一次算出多个源路径各自的关联记录条数（封面缓存仅统计已存在缓存的，
+ * 各源的并集只查一次 IPC），返回与 srcPaths 一一对应
  */
-const countAffected = async (srcPath: string): Promise<AffectedSummary> => {
-    const affected = await collectAffected(srcPath)
-    let videoCovers: string[] = []
+const countAffectedBatch = async (srcPaths: string[]): Promise<AffectedSummary[]> => {
+    const affectedList = await collectAffectedBatch(srcPaths)
+    const allVideoPaths = [...new Set(affectedList.flatMap((a) => a.videoPaths))]
+    let existing: string[] = []
     try {
-        videoCovers = (await ipcRenderer.invoke(
-            'videoCover:existsBatch',
-            affected.videoPaths
-        )) as string[]
+        existing = (await ipcRenderer.invoke('videoCover:existsBatch', allVideoPaths)) as string[]
     } catch (error) {
         console.warn('检查视频封面缓存失败:', error)
     }
-
-    return {
+    const hasCover = new Set(existing)
+    return affectedList.map((affected) => ({
         ...emptySummary(),
         favorites: affected.favHits.length,
         ratings: affected.ratingHits.length,
@@ -129,10 +194,16 @@ const countAffected = async (srcPath: string): Promise<AffectedSummary> => {
         browseHistory: affected.browseHits.length,
         downloadHistory: affected.downloadHits.length,
         videoBookmarks: affected.bookmarkHits.length,
-        videoCovers: videoCovers.length,
+        videoCovers: affected.videoPaths.filter((p) => hasCover.has(p)).length,
         readingSessions: affected.sessionHits.length
-    }
+    }))
 }
+
+/**
+ * 统计移动 srcPath 会影响的关联记录条数（封面缓存仅统计已存在缓存的）
+ */
+const countAffected = async (srcPath: string): Promise<AffectedSummary> =>
+    (await countAffectedBatch([srcPath]))[0]
 
 /**
  * 路径迁移内核：将 srcPath（含子孙路径）的关联记录改写到 newFullPath 前缀下
@@ -204,6 +275,7 @@ const migrateByRename = (srcPath: string, newName: string): Promise<AffectedSumm
 
 export default {
     countAffected,
+    countAffectedBatch,
     migrateByMove,
     migrateByRename
 }
