@@ -10,6 +10,8 @@ import YfantasyUtil from './yfantasy.js'
 import FourkhdUtil from './4khd.js'
 import HuangguoUtil from './huangguo.js'
 import FanqieUtil from './fanqie.js'
+import WpGalleryUtil from './wpGallery.js'
+import Rule34VideoUtil from './rule34video.js'
 import jmttImg from '@renderer/assets/jmtt.jpg'
 import pixivImg from '@renderer/assets/pixiv.jpg'
 import twitterImg from '@renderer/assets/twitter.jpg'
@@ -25,6 +27,10 @@ import fourkhdImg from '@renderer/assets/4khd.png'
 import huangguoImg from '@renderer/assets/huangguo.png'
 // fanqie 站点图标
 import fanqieImg from '@renderer/assets/fanqie.png'
+import xiurenImg from '@renderer/assets/xiuren.png'
+import nudecosplayImg from '@renderer/assets/nudecosplay.png'
+import cosplayteleImg from '@renderer/assets/cosplaytele.png'
+import rule34videoImg from '@renderer/assets/rule34video.png'
 const settingStore = useSettingStore(pinia)
 
 // 站点配置映射，以站点类型为键
@@ -83,6 +89,27 @@ const sites = {
     util: FanqieUtil,
     icon: fanqieImg,
     downloadPathSetting: 'defaultDownloadPath'
+  },
+  // 三个 WordPress 图集站共用一个工具模块，内嵌网页配置按站点各一份
+  xiuren: {
+    util: WpGalleryUtil.siteViews.xiuren,
+    icon: xiurenImg,
+    downloadPathSetting: 'downloadPathXiuren'
+  },
+  nudecosplay: {
+    util: WpGalleryUtil.siteViews.nudecosplay,
+    icon: nudecosplayImg,
+    downloadPathSetting: 'downloadPathNudecosplay'
+  },
+  cosplaytele: {
+    util: WpGalleryUtil.siteViews.cosplaytele,
+    icon: cosplayteleImg,
+    downloadPathSetting: 'downloadPathCosplaytele'
+  },
+  rule34video: {
+    util: Rule34VideoUtil,
+    icon: rule34videoImg,
+    downloadPathSetting: 'downloadPathRule34video'
   }
 }
 

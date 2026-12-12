@@ -103,6 +103,43 @@ export default [
                             keepAlive: true
                         }
                     },
+                    // WordPress 图集站：三个路由共用一个列表页组件
+                    {
+                        path: 'xiuren',
+                        name: "xiuren",
+                        component: () => import('@renderer/views/site/wp-gallery.vue'),
+                        meta: {
+                            title: "秀人网",
+                            keepAlive: true
+                        }
+                    },
+                    {
+                        path: 'nudecosplay',
+                        name: "nudecosplay",
+                        component: () => import('@renderer/views/site/wp-gallery.vue'),
+                        meta: {
+                            title: "NudeCosplay",
+                            keepAlive: true
+                        }
+                    },
+                    {
+                        path: 'cosplaytele',
+                        name: "cosplaytele",
+                        component: () => import('@renderer/views/site/wp-gallery.vue'),
+                        meta: {
+                            title: "CosplayTele",
+                            keepAlive: true
+                        }
+                    },
+                    {
+                        path: 'rule34video',
+                        name: "rule34video",
+                        component: () => import('@renderer/views/site/rule34video.vue'),
+                        meta: {
+                            title: "Rule34Video",
+                            keepAlive: true
+                        }
+                    },
                 ]
             }
         ],

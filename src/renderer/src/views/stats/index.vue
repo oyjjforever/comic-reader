@@ -543,7 +543,11 @@ const SITE_LABELS: Record<string, string> = {
   '4khd': '4KHD',
   missav: 'MISSAV',
   yfantasy: 'yfantasy',
-  fanqie: '番茄短剧'
+  fanqie: '番茄短剧',
+  xiuren: '秀人网',
+  nudecosplay: 'NudeCosplay',
+  cosplaytele: 'CosplayTele',
+  rule34video: 'Rule34Video'
 }
 /** 站点未知（加站点记录之前的下载） */
 const UNKNOWN_SITE_LABEL = '未记录站点'

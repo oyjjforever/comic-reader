@@ -28,6 +28,10 @@ export type setting = {
     downloadPath4khd?: string
     downloadPathPornhub?: string
     downloadPathKanav?: string
+    downloadPathXiuren?: string
+    downloadPathNudecosplay?: string
+    downloadPathCosplaytele?: string
+    downloadPathRule34video?: string
     // 是否启用更新检测
     enableAuthorUpdateCheck?: boolean
     // 启动时检测应用更新

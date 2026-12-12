@@ -74,6 +74,10 @@ import fourkhdImg from '@renderer/assets/4khd.png'
 import huangguoImg from '@renderer/assets/huangguo.png'
 import fanqieImg from '@renderer/assets/fanqie.png'
 import missavImg from '@renderer/assets/missav.png'
+import xiurenImg from '@renderer/assets/xiuren.png'
+import nudecosplayImg from '@renderer/assets/nudecosplay.png'
+import cosplayteleImg from '@renderer/assets/cosplaytele.png'
+import rule34videoImg from '@renderer/assets/rule34video.png'
 
 const props = defineProps<{
   modelValue: setting
@@ -97,7 +101,11 @@ const allSites = [
   { image: picamanImg, key: 'picaman', label: 'Picaman' },
   { image: huangguoImg, key: 'huangguo', label: '黄果剧场' },
   { image: pornhubImg, key: 'pornhub', label: 'Pornhub' },
-  { image: kanavImg, key: 'kanav', label: 'KanAV' }
+  { image: kanavImg, key: 'kanav', label: 'KanAV' },
+  { image: xiurenImg, key: 'xiuren', label: '秀人网' },
+  { image: nudecosplayImg, key: 'nudecosplay', label: 'NudeCosplay' },
+  { image: cosplayteleImg, key: 'cosplaytele', label: 'CosplayTele' },
+  { image: rule34videoImg, key: 'rule34video', label: 'Rule34Video' }
 ]
 void loadSiteWhitelist()
 const siteList = computed(() => allSites.filter((s) => isSiteAllowed(s.key)))
@@ -112,7 +120,11 @@ const downloadPathFields: Array<{ key: keyof setting; site: string; label: strin
   { key: 'downloadPathHuangguo', site: 'huangguo', label: '黄果 下载路径' },
   { key: 'downloadPath4khd', site: '4khd', label: '4KHD 下载路径' },
   { key: 'downloadPathPornhub', site: 'pornhub', label: 'Pornhub 下载路径' },
-  { key: 'downloadPathKanav', site: 'kanav', label: 'KanAV 下载路径' }
+  { key: 'downloadPathKanav', site: 'kanav', label: 'KanAV 下载路径' },
+  { key: 'downloadPathXiuren', site: 'xiuren', label: '秀人网 下载路径' },
+  { key: 'downloadPathNudecosplay', site: 'nudecosplay', label: 'NudeCosplay 下载路径' },
+  { key: 'downloadPathCosplaytele', site: 'cosplaytele', label: 'CosplayTele 下载路径' },
+  { key: 'downloadPathRule34video', site: 'rule34video', label: 'Rule34Video 下载路径' }
 ]
 const visibleDownloadPathFields = computed(() =>
   downloadPathFields.filter((f) => isSiteAllowed(f.site))

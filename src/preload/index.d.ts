@@ -16,6 +16,31 @@ import type {
 } from '@/typings/subtitle'
 
 declare global {
+  /** WordPress 图集站的列表条目 */
+  type WpGalleryItem = {
+    id: string
+    title: string
+    cover: string
+    pages: number
+    uploaded: string
+    url: string
+    categories: Array<{ id: number; name: string }>
+    tags: Array<{ id: number; name: string }>
+    coverAspect?: number
+  }
+  /** WordPress 图集站的详情：条目字段 + 全部图片 */
+  type WpGalleryDetail = WpGalleryItem & {
+    images: Array<{ url: string; width?: number; height?: number }>
+    description: string
+  }
+  /** rule34video 的列表条目（id 形如 `4720867/eve-x-raven-no-intro-4k-by-miwo3x`） */
+  type Rule34VideoItem = {
+    id: string
+    title: string
+    cover: string
+    duration: string
+    url: string
+  }
   interface Window {
     electron: ElectronAPI
     api: unknown
@@ -809,6 +834,86 @@ declare global {
         segments?: number
         duration?: number
       }>
+      cancelDownload: () => Promise<{ success: boolean; message?: string }>
+      onProgress: (
+        callback: (progress: { type: string; [key: string]: unknown }) => void
+      ) => () => void
+    }
+    /** WordPress 图集站（xiuren / nudecosplay / cosplaytele：同一模板换配置） */
+    wpGallery: {
+      siteInfo: (site: string) => {
+        key: string
+        home: string
+        feeds: Array<{ key: string; label: string }>
+        hasRating: boolean
+        imageProxy: boolean
+      }
+      list: (
+        site: string,
+        query: {
+          feed?: string
+          page?: number
+          keyword?: string
+          rating?: string
+          category?: string
+          tag?: string
+          blockAI?: boolean
+        }
+      ) => Promise<{
+        items: Array<WpGalleryItem>
+        page: number
+        totalPages?: number
+        total?: number
+        hasNext: boolean
+      }>
+      categories: (site: string, rating?: string) => Promise<Array<{ id: string; name: string }>>
+      detail: (site: string, idOrSlug: string) => Promise<WpGalleryDetail>
+      getImage: (site: string, url: string) => Promise<ArrayBuffer>
+      downloadImage: (site: string, url: string, savePath: string) => Promise<void>
+    }
+    rule34video: {
+      list: (payload: {
+        page?: number
+        cursor?: string
+        keyword?: string
+        sort?: string
+      }) => Promise<{
+        items: Array<Rule34VideoItem>
+        page: number
+        hasNext: boolean
+        cursor: string
+      }>
+      categoryList: (payload: {
+        category: string
+        page?: number
+      }) => Promise<{
+        items: Array<Rule34VideoItem>
+        page: number
+        hasNext: boolean
+        cursor: string
+      }>
+      catalog: (
+        group: string,
+        offset?: number
+      ) => Promise<{
+        groups: Array<{ slug: string; name: string }>
+        items: Array<{ n: string; url: string }>
+        total: number
+      }>
+      videos: (id: string) => Promise<{
+        id: string
+        title: string
+        cover: string
+        url: string
+        referer: string
+        hosts: string[]
+        sources: Array<{ quality: number; label: string; url: string; referer: string }>
+      }>
+      startDownload: (payload: {
+        url: string
+        referer: string
+        savePath: string
+      }) => Promise<{ success: boolean; error?: string; outputPath?: string }>
       cancelDownload: () => Promise<{ success: boolean; message?: string }>
       onProgress: (
         callback: (progress: { type: string; [key: string]: unknown }) => void

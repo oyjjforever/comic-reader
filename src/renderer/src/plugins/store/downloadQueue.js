@@ -1,6 +1,6 @@
 import { reactive, ref, nextTick } from 'vue'
 
-const { jmtt, pixiv, twitter, weibo, picaman, yfantasy, fourkhd, huangguo, pornhub, kanav, file } = window
+const { jmtt, pixiv, twitter, weibo, picaman, yfantasy, fourkhd, huangguo, pornhub, kanav, wpGallery, rule34video, file } = window
 function uid() {
   return Math.random().toString(36).slice(2) + Date.now().toString(36)
 }
@@ -70,6 +70,7 @@ function killRemoteDownload(t) {
     if (t.site === 'pornhub') pornhub.cancelDownload?.()
     else if (t.site === 'huangguo') huangguo.cancelDownload?.()
     else if (t.site === 'kanav') kanav.cancelDownload?.()
+    else if (t.site === 'rule34video') rule34video.cancelDownload?.()
   } catch (e) {
     console.warn('中止底层下载失败:', e)
   }
@@ -897,6 +898,64 @@ async function runPicaman(task) {
   }
 }
 
+// xiuren / nudecosplay / cosplaytele：图集图片并发下载，目录为 <下载路径>/<作品名>
+// （三个站点的差别在 preload 里按 task.site 区分，这里共用一套）
+async function runWpGallery(task) {
+  const { images, dirName, baseDir } = task.payload
+  let stage = '下载图片'
+  try {
+    updateTask(task, { status: 'running', errorMessage: undefined })
+    const workDir = `${baseDir}\\${dirName}`
+    await isPathExists(workDir, task)
+    if (!images || !images.length) throw new Error('未找到可下载的图片')
+    const { fail } = await runWithConcurrency(
+      images,
+      task,
+      async (url, i) => {
+        const ext = (String(url).split('?')[0].split('.').pop() || 'jpg').toLowerCase()
+        const savePath = `${workDir}\\${String(i + 1).padStart(5, '0')}.${/^(?:jpe?g|png|webp|gif)$/.test(ext) ? ext : 'jpg'}`
+        // 逐项已存在跳过：暂停恢复/重试重跑时不重复下载
+        if (await file.pathExists(savePath)) return
+        await wpGallery.downloadImage(task.site, url, savePath)
+      },
+      (success, fail, total) => {
+        updateTask(task, {
+          progress: {
+            success,
+            fail,
+            total
+          }
+        })
+        task.onSuccess?.()
+      }
+    )
+    if (fail > 0) {
+      updateTask(task, {
+        from: task.site,
+        status: 'error',
+        errorMessage: `${fail}/${images.length} 张图片下载失败，重试只会补下失败部分`,
+        localFilePath: workDir
+      })
+      return
+    }
+    updateTask(task, { from: task.site, status: 'success', localFilePath: workDir })
+  } catch (e) {
+    console.log('🚀 ~ runWpGallery ~ e:', e)
+    if (task._cancel) {
+      updateTask(task, { status: 'canceled' })
+      return
+    }
+    if (task._pause) {
+      updateTask(task, { status: 'paused' })
+      return
+    }
+    // isPathExists 抛出的「已存在」已把任务置为 existed，这里仅覆盖真实下载错误
+    if (task.status !== 'existed') {
+      updateTask(task, { status: 'error', errorMessage: formatTaskError(e, `${stage}失败`) })
+    }
+  }
+}
+
 async function runYfantasy(task) {
   const { segments, title, baseDir } = task.payload
   let stage = '下载视频片段'
@@ -933,6 +992,85 @@ async function runYfantasy(task) {
   } catch (e) {
     console.log('🚀 ~ runYfantasy ~ e:', e)
     if (task._cancel) {
+      updateTask(task, { status: 'canceled' })
+      return
+    }
+    if (task._pause) {
+      updateTask(task, { status: 'paused' })
+      return
+    }
+    updateTask(task, { status: 'error', errorMessage: formatTaskError(e, `${stage}失败`) })
+  }
+}
+
+// rule34video：直链带时效令牌，任务开始时才按视频 id 重新解析，再流式下载 MP4
+// （断点续传、进度口径同 runKanav）
+async function runRule34video(task) {
+  const { videoId, quality, fileName, baseDir } = task.payload
+  let stage = '准备下载'
+  try {
+    updateTask(task, { status: 'running', errorMessage: undefined })
+
+    stage = '解析视频地址'
+    const info = await rule34video.videos(videoId)
+    const sources = info?.sources || []
+    if (!sources.length) throw new Error('未解析到播放地址')
+    // 所选清晰度已不可用时退而求其次：不超过 720P 的最高一档，再不行取最低一档
+    const wanted = Number(quality) || 0
+    const source =
+      sources.find((s) => s.quality === wanted) ||
+      sources.find((s) => s.quality <= 720) ||
+      sources[sources.length - 1]
+    abortIfRequested(task)
+
+    stage = '下载视频'
+    const safeName = file.simpleSanitize(fileName || info.title || `rule34video_${Date.now()}`)
+    const savePath = `${baseDir}\\${safeName}.mp4`
+    // mp4 直链支持 Range 断点续传（取消/暂停留下的部分文件从断点追加），不做已存在跳过
+    // 订阅下载进度：mp4 按字节百分比映射 value/total，高频进度节流
+    // （updateTask 会触发全队列排序，事件过密时会拖垮渲染进程）
+    let lastUiUpdate = 0
+    let unsubscribe = () => {}
+    try {
+      unsubscribe = rule34video.onProgress((progress) => {
+        if (task._cancel || task._pause) {
+          // 任务被取消/暂停：主动中断底层下载，令 startDownload 抛错走收尾
+          rule34video.cancelDownload?.()
+          return
+        }
+        if (progress.type !== 'mp4_progress') return
+        const now = Date.now()
+        if (now - lastUiUpdate < 200) return
+        lastUiUpdate = now
+        updateTask(task, { progress: { value: progress.percent || 0, total: 1 } })
+      })
+    } catch (e) {
+      console.warn('rule34video onProgress 订阅失败:', e)
+    }
+
+    try {
+      const result = await rule34video.startDownload({
+        url: source.url,
+        referer: source.referer,
+        savePath
+      })
+      if (!result || !result.success) {
+        throw new Error(result?.error || '下载失败')
+      }
+    } finally {
+      unsubscribe()
+    }
+    updateTask(task, {
+      from: 'rule34video',
+      status: 'success',
+      progress: { value: 1, total: 1 },
+      localFilePath: savePath
+    })
+    task.onSuccess?.()
+  } catch (e) {
+    console.log('🚀 ~ runRule34video ~ e:', e)
+    if (task._cancel) {
+      rule34video.cancelDownload?.()
       updateTask(task, { status: 'canceled' })
       return
     }
@@ -1153,6 +1291,14 @@ async function executeTask(task) {
       break
     case 'yfantasy':
       await runYfantasy(task)
+      break
+    case 'xiuren':
+    case 'nudecosplay':
+    case 'cosplaytele':
+      await runWpGallery(task)
+      break
+    case 'rule34video':
+      await runRule34video(task)
       break
     case '4khd':
       await run4khd(task)

@@ -229,7 +229,7 @@
         <!-- 非 site 路由使用 router-view + keep-alive -->
         <router-view v-slot="{ Component }">
           <keep-alive
-            include="library,reader,search,stats,specialAttention,actorVideo,yfantasy,fourkhd,fanqie"
+            include="library,reader,search,stats,specialAttention,actorVideo,yfantasy,fourkhd,fanqie,wpGallery,rule34video"
             :max="10"
           >
             <component
@@ -301,6 +301,10 @@ import missavImg from '@renderer/assets/missav.png'
 import fanqieImg from '@renderer/assets/fanqie.png'
 import pornhubImg from '@renderer/assets/pornhub.ico'
 import kanavImg from '@renderer/assets/kanav.ico'
+import xiurenImg from '@renderer/assets/xiuren.png'
+import nudecosplayImg from '@renderer/assets/nudecosplay.png'
+import cosplayteleImg from '@renderer/assets/cosplaytele.png'
+import rule34videoImg from '@renderer/assets/rule34video.png'
 import DownloadQueuePanel from '@renderer/components/download-queue-panel.vue'
 import AboutDialog from '@renderer/components/about-dialog.vue'
 import { queue } from '@renderer/plugins/store/downloadQueue'
@@ -418,7 +422,11 @@ const routeMenuConfig = computed(() =>
     { image: missavImg, name: 'missav', label: 'MISSAV' },
     // { image: yfantasyImg, name: 'yfantasy', label: 'yfantasy' },
     { image: fourkhdImg, name: '4khd', label: '4KHD' },
-    { image: fanqieImg, name: 'fanqie', label: '番茄短剧' }
+    { image: fanqieImg, name: 'fanqie', label: '番茄短剧' },
+    { image: xiurenImg, name: 'xiuren', label: '秀人网' },
+    { image: nudecosplayImg, name: 'nudecosplay', label: 'NudeCosplay' },
+    { image: cosplayteleImg, name: 'cosplaytele', label: 'CosplayTele' },
+    { image: rule34videoImg, name: 'rule34video', label: 'Rule34Video' }
   ].filter((item) => !hiddenSites.value.includes(item.name) && isSiteAllowed(item.name))
 )
 
@@ -492,6 +500,19 @@ function onSelectSite(site: any) {
   router.push({ name: 'site-view', params: { site: site.site } })
   sitesMenuVisible.value = false
 }
+
+// 原生列表页的「在原站打开」直接路由到 site-view（不经上面的菜单点击）：
+// 该站点的内嵌网页实例还没建过时在这里补建，并切到它
+watch(
+  () => route.fullPath,
+  () => {
+    if (!isSiteRoute.value || typeof route.params.site !== 'string') return
+    const site = route.params.site
+    if (!siteInstances[site]) siteInstances[site] = true
+    activeSite.value = site
+  },
+  { immediate: true }
+)
 
 function onSelectRouteItem(item: any) {
   sitesMenuVisible.value = false

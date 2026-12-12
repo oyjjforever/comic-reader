@@ -31,6 +31,8 @@ import huangguo from './plugins/downloader/huangguo'
 import fanqie from './plugins/fanqie'
 import pornhub from './plugins/downloader/pornhub'
 import kanav from './plugins/downloader/kanav'
+import wpGallery from './plugins/downloader/wpGallery.js'
+import rule34video from './plugins/downloader/rule34video.js'
 import rating from './plugins/rating'
 import pathMigration from './plugins/path-migration'
 
@@ -130,6 +132,8 @@ if (process.contextIsolated) {
     contextBridge.exposeInMainWorld('fanqie', fanqie)
     contextBridge.exposeInMainWorld('pornhub', pornhub)
     contextBridge.exposeInMainWorld('kanav', kanav)
+    contextBridge.exposeInMainWorld('wpGallery', wpGallery)
+    contextBridge.exposeInMainWorld('rule34video', rule34video)
     contextBridge.exposeInMainWorld('rating', rating)
     contextBridge.exposeInMainWorld('pathMigration', pathMigration)
   } catch (error) {
