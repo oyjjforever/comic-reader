@@ -71,6 +71,7 @@
         :gap="16"
         key-field="id"
         mode="lazy"
+        @scroll="onGridScroll"
       >
         <template #default="{ item }">
           <div
@@ -105,16 +106,10 @@
         </template>
       </ResponsiveVirtualGrid>
     </div>
-    <!-- 翻页：排行与搜索的下一页地址由上一页给出，只能逐页前进/后退 -->
-    <div v-if="page > 1 || hasNext" class="pager-row">
-      <n-button size="small" quaternary :disabled="page <= 1 || loading" @click="goPage(-1)">
-        ‹ 上一页
-      </n-button>
-      <span class="pager-no">第 {{ page }} 页</span>
-      <n-button size="small" quaternary :disabled="!hasNext || loading" @click="goPage(1)">
-        下一页 ›
-      </n-button>
-    </div>
+    <!-- 触底自动加载指示 -->
+    <div v-if="items.length && loading" class="load-more">加载中...</div>
+    <!-- 列表底部：到没到底的提示。占位固定，免得出现时列表高度跳动 -->
+    <div v-if="items.length" class="list-end">{{ hasNext ? '' : '已经到底了' }}</div>
 
     <!-- 播放 / 下载模态层 -->
     <div v-if="player.show" class="overlay" @click.self="closePlayer">
@@ -196,9 +191,10 @@ const rangeOptions = ref<Array<{ label: string; value: string }>>([])
 const categoryOptions = ref<Array<{ label: string; value: string }>>([])
 const catalogLoading = ref(false)
 
-// 翻页：cursors[i] 是取第 i+1 页用的分页块地址（第 1 页为空串）
-const cursors = ref<string[]>([''])
-const page = computed(() => cursors.value.length)
+// 翻页：排行与搜索的下一页地址由上一页给出（nextCursor，第 1 页为空串），只能一页页向前；
+// page 是已经加载到的页号
+const page = ref(1)
+const nextCursor = ref('')
 const hasNext = ref(false)
 
 // 请求序号：切换列表 / 分类后丢弃过期的响应（两套互不影响）
@@ -230,7 +226,7 @@ function pickQuality(sources: Array<{ quality: number }>) {
   return (sources.find((s) => s.quality <= 720) || sources[sources.length - 1]).quality
 }
 
-async function loadList() {
+async function loadList(replace = false) {
   const seq = ++requestSeq
   loading.value = true
   error.value = ''
@@ -239,51 +235,84 @@ async function loadList() {
     if (activeKeyword.value) {
       res = await rule34video.fetchList({
         page: page.value,
-        cursor: cursors.value[cursors.value.length - 1],
+        cursor: nextCursor.value,
         keyword: activeKeyword.value,
         sort: sort.value
       })
     } else if (mode.value === 'category' && category.value) {
       res = await rule34video.fetchCategoryList({ category: category.value, page: page.value })
     } else {
-      res = await rule34video.fetchList({
-        page: page.value,
-        cursor: cursors.value[cursors.value.length - 1]
-      })
+      res = await rule34video.fetchList({ page: page.value, cursor: nextCursor.value })
     }
     if (seq !== requestSeq) return
     hasNext.value = res.hasNext
     // 下一页的分页块地址由本次结果给出
-    const next = res.cursor || ''
-    cursors.value = [...cursors.value.slice(0, page.value), ...(next ? [next] : [])]
-    items.value = res.items.map((it: any) => ({
+    nextCursor.value = res.cursor || ''
+    const mapped = res.items.map((it: any) => ({
       ...it,
       downloaded: rule34video.isLocalDownloaded(it.title)
     }))
-    virtualGridRef.value?.scrollToTop?.()
+    if (replace) {
+      // 切换列表 / 搜索：整页替换并回到顶部
+      items.value = mapped
+      virtualGridRef.value?.scrollToTop?.()
+    } else {
+      // 滚动加载：跨页去重追加
+      const seen = new Set(items.value.map((i: any) => i.id))
+      items.value = [...items.value, ...mapped.filter((it: any) => !seen.has(it.id))]
+    }
   } catch (e: any) {
     if (seq === requestSeq) error.value = e?.message || '加载失败'
   } finally {
     if (seq === requestSeq) loading.value = false
   }
+  if (seq === requestSeq) await fillPage()
 }
 
 // 任何列表条件变化：回到第 1 页
 function refetch() {
-  cursors.value = ['']
+  page.value = 1
+  nextCursor.value = ''
+  loadList(true)
+}
+
+function loadMore() {
+  if (loading.value || !hasNext.value) return
+  page.value++
   loadList()
 }
 
-// direction：1 下一页，-1 上一页
-function goPage(direction: number) {
-  if (loading.value) return
-  if (direction > 0) {
-    if (!hasNext.value) return
-  } else {
-    if (page.value <= 1) return
-    cursors.value = cursors.value.slice(0, -1)
+// 网格内部滚动触底自动加载下一页
+function onGridScroll(e: Event) {
+  const el = e.target as HTMLElement
+  if (!el || loading.value || !hasNext.value) return
+  if (el.scrollTop + el.clientHeight >= el.scrollHeight - 300) {
+    loadMore()
   }
-  loadList()
+}
+
+// 触底加载靠网格自己的滚动条：一页没铺满时滚动条出不来，滚动事件也就不会发生。
+// 每次数据到位后补查一次，没铺满就接着取下一页（每轮最多补 10 页）
+let filling = false
+async function fillPage() {
+  if (filling) return
+  filling = true
+  try {
+    for (let i = 0; i < 10; i++) {
+      await nextTick()
+      // 虚拟网格挂载后才量容器宽度，列数没定之前算出的高度偏大；等一轮宏任务再量
+      await new Promise((r) => {
+        setTimeout(r)
+      })
+      const el = virtualGridRef.value?.$el as HTMLElement | undefined
+      if (loading.value || error.value || !hasNext.value || !el) return
+      if (el.scrollHeight > el.clientHeight + 300) return
+      page.value++
+      await loadList()
+    }
+  } finally {
+    filling = false
+  }
 }
 
 function switchMode(next: string) {
@@ -469,7 +498,7 @@ function openInWebView() {
 
 loadGroups()
 loadCatalog()
-loadList()
+loadList(true)
 
 onBeforeUnmount(() => {
   requestSeq++
@@ -545,20 +574,30 @@ onBeforeUnmount(() => {
 .grid-wrap {
   flex: 1;
   min-height: 0;
+  // 四周留白（同 missav 的网格内边距）。加在外层而不是网格自身上：网格按自身宽度
+  // 算列数，往它身上加 padding 会让算出的列数比实际排出来的多，滚动高度、可见行都跟着不准
+  padding: 12px;
+  box-sizing: border-box;
 }
 
-.pager-row {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  padding: 6px 12px;
-}
-
-.pager-no {
-  font-size: 13px;
+.load-more {
+  position: absolute;
+  bottom: 8px;
+  left: 0;
+  width: 100%;
+  text-align: center;
   color: #888;
+  font-size: 13px;
+  pointer-events: none;
+  z-index: 6;
+}
+
+.list-end {
+  flex-shrink: 0;
+  padding: 0 0 8px;
+  text-align: center;
+  color: #bbb;
+  font-size: 12px;
 }
 
 .state-tip {
@@ -575,6 +614,8 @@ onBeforeUnmount(() => {
 }
 
 .video-item {
+  // 撑满格子：不设宽度时卡片宽度跟着内容走，封面没到货的卡片会塌成 0，到一张才冒一张
+  width: 100%;
   height: 100%;
   border-radius: 8px;
   background: #f5f5f5;

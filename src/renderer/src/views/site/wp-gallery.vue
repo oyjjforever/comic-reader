@@ -81,9 +81,10 @@
             :class="{ 'artwork-item--downloaded': item.downloaded }"
             @click="openDetail(item)"
           >
+            <!-- 封面：取图要经代理的站点在封面取回前不发直连请求，留卡片底色占位 -->
             <n-image
-              v-if="item.coverSrc || item.cover"
-              :src="item.coverSrc || item.cover"
+              v-if="coverOf(item)"
+              :src="coverOf(item)"
               :preview-disabled="true"
               class="cover"
             >
@@ -91,7 +92,7 @@
                 <img :src="errorImg" class="cover-img" />
               </template>
             </n-image>
-            <img v-else :src="errorImg" class="cover-img" />
+            <img v-else-if="!item.cover || item.coverError" :src="errorImg" class="cover-img" />
             <!-- 悬浮操作 -->
             <div class="hover-ops">
               <button @click.stop="openDetail(item)">
@@ -110,7 +111,8 @@
     </div>
     <!-- 触底自动加载指示 -->
     <div v-if="items.length && loading" class="load-more">加载中...</div>
-    <div v-else-if="items.length && !hasMore && activeKeyword" class="load-more">搜索结果已到底</div>
+    <!-- 列表底部：到没到底的提示。占位固定，免得出现时列表高度跳动 -->
+    <div v-if="items.length" class="list-end">{{ hasMore ? '' : '已经到底了' }}</div>
 
     <!-- 详情模态层 -->
     <div v-if="detailVisible" class="overlay" @click.self="closeDetail">
@@ -165,7 +167,7 @@
 </template>
 
 <script lang="ts" setup name="wpGallery">
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, nextTick, reactive, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   NButton,
@@ -250,6 +252,11 @@ function aspectOf(img: { width?: number; height?: number }) {
   return img.width && img.height ? `${(img.height / img.width) * 100}%` : '133%'
 }
 
+// 封面地址：配置了图片代理的站点只用取回的 blob 地址，不直连原地址
+function coverOf(item: any) {
+  return item.coverSrc || (info.value.imageProxy ? '' : item.cover)
+}
+
 function buildQuery() {
   return {
     feed: feed.value,
@@ -277,9 +284,12 @@ async function hydrateCovers(seq: number, list: any[]) {
           continue
         }
         coverBlobs.add(blobUrl)
-        it.coverSrc = blobUrl
+        // 封面要写到响应式代理上：list 里的条目是挂上网格前建的原始对象，直接改它
+        // 不触发刷新，封面要等下一次滚动重绘才显示
+        reactive(it).coverSrc = blobUrl
       } catch (e) {
         console.warn(`获取封面失败：${it.title}`, e)
+        if (seq === requestSeq && items.value.includes(it)) reactive(it).coverError = true
       }
     }
   }
@@ -321,6 +331,7 @@ async function loadList(replace = false) {
   } finally {
     if (seq === requestSeq) loading.value = false
   }
+  if (seq === requestSeq) await fillPage()
 }
 
 async function loadCategories() {
@@ -414,6 +425,30 @@ function onGridScroll(e: Event) {
   if (!el || loading.value || !hasMore.value) return
   if (el.scrollTop + el.clientHeight >= el.scrollHeight - 300) {
     loadMore()
+  }
+}
+
+// 触底加载靠网格自己的滚动条：一页没铺满时滚动条出不来，滚动事件也就不会发生。
+// 每次数据到位后补查一次，没铺满就接着取下一页（每轮最多补 10 页）
+let filling = false
+async function fillPage() {
+  if (filling) return
+  filling = true
+  try {
+    for (let i = 0; i < 10; i++) {
+      await nextTick()
+      // 虚拟网格挂载后才量容器宽度，列数没定之前算出的高度偏大；等一轮宏任务再量
+      await new Promise((r) => {
+        setTimeout(r)
+      })
+      const el = virtualGridRef.value?.$el as HTMLElement | undefined
+      if (loading.value || error.value || !hasMore.value || !el) return
+      if (el.scrollHeight > el.clientHeight + 300) return
+      page.value++
+      await loadList()
+    }
+  } finally {
+    filling = false
   }
 }
 
@@ -607,6 +642,10 @@ onBeforeUnmount(() => {
 .grid-wrap {
   flex: 1;
   min-height: 0;
+  // 四周留白（同 missav 的网格内边距）。加在外层而不是网格自身上：网格按自身宽度
+  // 算列数，往它身上加 padding 会让算出的列数比实际排出来的多，滚动高度、可见行都跟着不准
+  padding: 12px;
+  box-sizing: border-box;
 }
 
 .state-tip {
@@ -634,7 +673,17 @@ onBeforeUnmount(() => {
   z-index: 6;
 }
 
+.list-end {
+  flex-shrink: 0;
+  padding: 0 0 8px;
+  text-align: center;
+  color: #bbb;
+  font-size: 12px;
+}
+
 .artwork-item {
+  // 撑满格子：不设宽度时卡片宽度跟着内容走，封面没到货的卡片会塌成 0，到一张才冒一张
+  width: 100%;
   height: 100%;
   border-radius: 8px;
   background: #f5f5f5;
